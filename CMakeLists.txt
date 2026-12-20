@@ -30,6 +30,7 @@ add_executable(${PROJECT_NAME}
   src/audio.c
   src/jellyfin.c
   src/music_player.c
+  src/fmp4_remux.c
   src/player.c
   src/xmb.c
   third_party/cjson/cJSON.c
@@ -37,6 +38,7 @@ add_executable(${PROJECT_NAME}
   platforms/vitavpn/sdk/src/vitavpn_errors.c
 )
 
+set_source_files_properties(src/fmp4_remux.c src/player.c third_party/cjson/cJSON.c PROPERTIES COMPILE_FLAGS "-Os -fno-tree-vectorize")
 target_include_directories(${PROJECT_NAME} PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src
   ${CMAKE_CURRENT_SOURCE_DIR}/third_party/cjson

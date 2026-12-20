@@ -1,5 +1,6 @@
 #include "player.h"
 #include "audio.h"
+#include "fmp4_remux.h"
 #include "i18n.h"
 
 #include <curl/curl.h>
@@ -69,13 +70,6 @@ typedef struct {
     size_t   cap;
 } HttpBuf;
 
-typedef struct {
-    SceUID     fd;
-    HlsStream *hls;
-    int        target_seg;
-    bool       aborted;
-} FileWriteCtx;
-
 static bool av_handle_valid(SceAvPlayerHandle h) {
     uint32_t u = (uint32_t)h;
     if (u == 0) return false;
@@ -139,7 +133,7 @@ static size_t mem_write_cb(void *ptr, size_t size, size_t nmemb, void *userdata)
     if (hb->size + add + 1 > hb->cap) {
         size_t ncap = hb->cap ? hb->cap * 2 : 8192;
         while (ncap < hb->size + add + 1) ncap *= 2;
-        if (ncap > 2 * 1024 * 1024) return 0;
+        if (ncap > 12 * 1024 * 1024) return 0;
         uint8_t *tmp = (uint8_t *)realloc(hb->data, ncap);
         if (!tmp) return 0;
         hb->data = tmp;
@@ -149,22 +143,6 @@ static size_t mem_write_cb(void *ptr, size_t size, size_t nmemb, void *userdata)
     hb->size += add;
     hb->data[hb->size] = '\0';
     return add;
-}
-
-static size_t file_write_cb(void *ptr, size_t size, size_t nmemb, void *userdata) {
-    FileWriteCtx *fw = (FileWriteCtx *)userdata;
-    if (fw->hls->stop_req || fw->target_seg < fw->hls->play_seg) {
-        fw->aborted = true;
-        return 0;
-    }
-    size_t total = size * nmemb;
-    if (total == 0) return 0;
-    SceSSize wr = sceIoWrite(fw->fd, ptr, total);
-    if (wr < 0) {
-        fw->aborted = true;
-        return 0;
-    }
-    return (size_t)wr;
 }
 
 static int pl_resolve_v4(const char *host, SceNetInAddr *out) {
@@ -359,10 +337,6 @@ static bool pl_mem_sink(const uint8_t *data, size_t len, void *ctx) {
     return mem_write_cb((void *)data, 1, len, ctx) == len;
 }
 
-static bool pl_file_sink(const uint8_t *data, size_t len, void *ctx) {
-    return file_write_cb((void *)data, 1, len, ctx) == len;
-}
-
 static bool http_get_mem_scenet(const char *url, const char *token, HttpBuf *out, long *out_code) {
     uint8_t extra[4096];
     size_t extra_len = 0;
@@ -409,46 +383,6 @@ static bool http_get_mem_scenet(const char *url, const char *token, HttpBuf *out
     return true;
 }
 
-static bool http_get_file_scenet(const char *url, const char *token, FileWriteCtx *fw, long *out_code) {
-    uint8_t extra[4096];
-    size_t extra_len = 0;
-    long code = 0, clen = -1;
-    bool chunked = false;
-    int sock = pl_scenet_open_http(url, token, &code, &clen, &chunked, extra, sizeof(extra), &extra_len);
-    if (sock < 0) {
-        if (out_code) *out_code = -1;
-        return false;
-    }
-    if (out_code) *out_code = code;
-    if (code < 200 || code >= 300) {
-        sceNetSocketClose(sock);
-        return false;
-    }
-
-    ChunkDec cd;
-    memset(&cd, 0, sizeof(cd));
-    cd.active = chunked;
-    size_t raw_got = 0;
-    bool ok = true;
-    if (extra_len > 0) {
-        size_t use = (clen >= 0 && (size_t)clen < extra_len) ? (size_t)clen : extra_len;
-        ok = pl_chunk_feed(&cd, extra, use, pl_file_sink, fw);
-        raw_got += use;
-    }
-    uint8_t tmp[8192];
-    while (ok && !cd.done && !fw->aborted) {
-        if (clen >= 0 && raw_got >= (size_t)clen) break;
-        int r = sceNetRecv(sock, tmp, sizeof(tmp), 0);
-        if (r <= 0) break;
-        size_t use = (size_t)r;
-        if (clen >= 0 && raw_got + use > (size_t)clen) use = (size_t)clen - raw_got;
-        ok = pl_chunk_feed(&cd, tmp, use, pl_file_sink, fw);
-        raw_got += use;
-    }
-    sceNetSocketClose(sock);
-    return (ok && !fw->aborted && (clen < 0 || raw_got >= (size_t)clen));
-}
-
 static bool http_get_mem(CURL *curl, const char *url, const char *token, HttpBuf *out, long *out_code) {
     memset(out, 0, sizeof(*out));
     if (strncasecmp(url, "http://", 7) == 0) {
@@ -471,7 +405,7 @@ static bool http_get_mem(CURL *curl, const char *url, const char *token, HttpBuf
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 8L);
-    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 20L);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 45L);
     curl_easy_setopt(curl, CURLOPT_TCP_KEEPALIVE, 1L);
     CURLcode res = curl_easy_perform(curl);
     long code = 0;
@@ -720,53 +654,50 @@ static int hls_prefetch_thread(SceSize args, void *argp) {
         slot_path(sl, true, tmp_p, sizeof(tmp_p));
         slot_path(sl, false, fin_p, sizeof(fin_p));
 
-        SceUID fd = sceIoOpen(tmp_p, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777);
-        if (fd < 0) {
-            free(seg_url);
-            sceKernelDelayThread(50000);
-            continue;
-        }
-
-        bool ok = true;
-        if (hls->init_buf && hls->init_size > 0) {
-            if (sceIoWrite(fd, hls->init_buf, hls->init_size) != (SceSSize)hls->init_size) ok = false;
-        }
-
-        FileWriteCtx fw = { .fd = fd, .hls = hls, .target_seg = target, .aborted = false };
-        if (ok) {
-            if (strncasecmp(seg_url, "http://", 7) == 0) {
-                long code = 0;
-                ok = http_get_file_scenet(seg_url, hls->token, &fw, &code);
-                hls->last_http_code = code;
-            } else {
-                struct curl_slist *hdrs = NULL;
-                if (hls->token[0]) {
-                    char th[128];
-                    snprintf(th, sizeof(th), "X-Emby-Token: %s", hls->token);
-                    hdrs = curl_slist_append(hdrs, th);
-                }
-                curl_easy_reset(curl);
-                curl_easy_setopt(curl, CURLOPT_URL, seg_url);
-                if (hdrs) curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hdrs);
-                curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, file_write_cb);
-                curl_easy_setopt(curl, CURLOPT_WRITEDATA, &fw);
-                curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
-                curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
-                curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-                curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
-                curl_easy_setopt(curl, CURLOPT_TIMEOUT, 45L);
-                curl_easy_setopt(curl, CURLOPT_TCP_KEEPALIVE, 1L);
-                CURLcode res = curl_easy_perform(curl);
-                long code = 0;
-                curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
-                if (hdrs) curl_slist_free_all(hdrs);
-                hls->last_http_code = (res == CURLE_OK) ? code : -(long)res;
-                if (res != CURLE_OK || code < 200 || code >= 300 || fw.aborted) ok = false;
-            }
-        }
+        HttpBuf seg_mb;
+        memset(&seg_mb, 0, sizeof(seg_mb));
+        long code = 0;
+        bool ok = http_get_mem(curl, seg_url, hls->token, &seg_mb, &code);
+        hls->last_http_code = code;
         free(seg_url);
 
-        sceIoClose(fd);
+        if (ok && !hls->stop_req && target >= hls->play_seg) {
+            uint8_t *mp4_buf = NULL;
+            size_t mp4_sz = 0;
+            bool remuxed = false;
+            if (hls->init_buf && hls->init_size > 0) {
+                remuxed = fmp4_remux_to_mp4(hls->init_buf, hls->init_size, seg_mb.data, seg_mb.size, &mp4_buf, &mp4_sz);
+            }
+
+            SceUID fd = sceIoOpen(tmp_p, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777);
+            if (fd < 0) {
+                ok = false;
+            } else {
+                if (remuxed && mp4_buf && mp4_sz > 0) {
+                    size_t wr_off = 0;
+                    while (wr_off < mp4_sz) {
+                        size_t chunk = (mp4_sz - wr_off > 65536) ? 65536 : (mp4_sz - wr_off);
+                        if (sceIoWrite(fd, mp4_buf + wr_off, chunk) != (SceSSize)chunk) { ok = false; break; }
+                        wr_off += chunk;
+                    }
+                } else {
+                    if (hls->init_buf && hls->init_size > 0) {
+                        if (sceIoWrite(fd, hls->init_buf, hls->init_size) != (SceSSize)hls->init_size) ok = false;
+                    }
+                    if (ok && seg_mb.data && seg_mb.size > 0) {
+                        size_t wr_off = 0;
+                        while (wr_off < seg_mb.size) {
+                            size_t chunk = (seg_mb.size - wr_off > 65536) ? 65536 : (seg_mb.size - wr_off);
+                            if (sceIoWrite(fd, seg_mb.data + wr_off, chunk) != (SceSSize)chunk) { ok = false; break; }
+                            wr_off += chunk;
+                        }
+                    }
+                }
+                sceIoClose(fd);
+            }
+            free(mp4_buf);
+        }
+        free(seg_mb.data);
 
         if (ok && !hls->stop_req && target >= hls->play_seg) {
             sceKernelLockMutex(hls->mutex, 1, NULL);
@@ -784,7 +715,7 @@ static int hls_prefetch_thread(SceSize args, void *argp) {
             sceKernelUnlockMutex(hls->mutex, 1);
         } else {
             sceIoRemove(tmp_p);
-            if (!fw.aborted && !hls->stop_req) {
+            if (!hls->stop_req && target >= hls->play_seg) {
                 hls->prefetch_errors++;
                 sceKernelDelayThread(150000);
             }
