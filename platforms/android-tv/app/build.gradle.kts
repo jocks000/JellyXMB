@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "com.vitafin.tv"
+    namespace = "com.jellyxmb.tv"
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.vitafin.tv"
+        applicationId = "com.jellyxmb.tv"
         minSdk = 24
         targetSdk = 34
         versionCode = 1

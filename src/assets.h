@@ -1,5 +1,5 @@
-#ifndef VITAFIN_ASSETS_H
-#define VITAFIN_ASSETS_H
+#ifndef JELLYXMB_ASSETS_H
+#define JELLYXMB_ASSETS_H
 
 #include <vita2d.h>
 #include <stdbool.h>
@@ -34,10 +34,10 @@ typedef struct {
     vita2d_font    *font_regular;
     vita2d_font    *font_bold;
     vita2d_font    *font_light;
-} VitaFinAssets;
+} JellyXMBAssets;
 
-bool assets_load(VitaFinAssets *assets);
-void assets_unload(VitaFinAssets *assets);
+bool assets_load(JellyXMBAssets *assets);
+void assets_unload(JellyXMBAssets *assets);
 vita2d_texture *assets_load_image_file(const char *path);
 vita2d_texture *assets_load_image_mem(const void *data, size_t size);
 unsigned char  *assets_decode_image_rgba(const void *data, size_t size, int *out_w, int *out_h);

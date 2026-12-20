@@ -27,9 +27,9 @@ if (-not (Test-Path "$buildDir\build.ninja")) {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
-Write-Host "[2/2] Compilation de VitaFin.vpk..."
+Write-Host "[2/2] Compilation de JellyXMB.vpk..."
 cmake --build $buildDir
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-$vpk = Get-Item (Join-Path $buildDir "VitaFin.vpk")
+$vpk = Get-Item (Join-Path $buildDir "JellyXMB.vpk")
 Write-Host ("Succes ! {0} ({1:N1} Ko)" -f $vpk.FullName, ($vpk.Length / 1KB))

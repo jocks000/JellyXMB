@@ -229,7 +229,7 @@ void bg_get_accent_rgb(uint8_t *r, uint8_t *g, uint8_t *b) {
     if (b) *b = (uint8_t)g_cur_pal.wave_b;
 }
 
-void bg_update_and_draw(const VitaFinAssets *assets, float dt, float brightness) {
+void bg_update_and_draw(const JellyXMBAssets *assets, float dt, float brightness) {
     if (!g_bg_inited) bg_init(THEME_AUTO_MONTH);
     if (brightness < 0.0f) brightness = 0.0f;
     if (brightness > 1.0f) brightness = 1.0f;
@@ -367,7 +367,7 @@ void bg_update_and_draw(const VitaFinAssets *assets, float dt, float brightness)
     }
 }
 
-void bg_draw_brand_logo(const VitaFinAssets *assets, float x, float y, float icon_size, unsigned int font_size, float alpha) {
+void bg_draw_brand_logo(const JellyXMBAssets *assets, float x, float y, float icon_size, unsigned int font_size, float alpha) {
     if (!assets || alpha <= 0.01f) return;
     if (alpha > 1.0f) alpha = 1.0f;
 
@@ -384,7 +384,7 @@ void bg_draw_brand_logo(const VitaFinAssets *assets, float x, float y, float ico
 
     vita2d_font *fnt = assets->font_regular ? assets->font_regular : assets->font_light;
     if (fnt) {
-        vita2d_font_draw_text(fnt, (int)text_x, (int)(y + icon_size * 0.78f), RGBA8(245, 250, 255, txt_a), font_size, "VitaFin");
+        vita2d_font_draw_text(fnt, (int)text_x, (int)(y + icon_size * 0.78f), RGBA8(245, 250, 255, txt_a), font_size, "JellyXMB");
     }
 }
 

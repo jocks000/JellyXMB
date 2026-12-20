@@ -1,5 +1,5 @@
-#ifndef VITAFIN_XMB_H
-#define VITAFIN_XMB_H
+#ifndef JELLYXMB_XMB_H
+#define JELLYXMB_XMB_H
 
 #include "assets.h"
 #include "config.h"
@@ -27,8 +27,8 @@ typedef struct {
 } XmbPosterSlot;
 
 typedef struct {
-    VitaFinConfig   *cfg;
-    VitaFinAssets   *assets;
+    JellyXMBConfig   *cfg;
+    JellyXMBAssets   *assets;
     JellyfinStatus   jf_status;
 
     JellyfinView     views[JF_MAX_VIEWS];
@@ -80,7 +80,7 @@ typedef struct {
     bool             should_quit;
 } XmbState;
 
-void xmb_init(XmbState *xmb, VitaFinConfig *cfg, VitaFinAssets *assets);
+void xmb_init(XmbState *xmb, JellyXMBConfig *cfg, JellyXMBAssets *assets);
 void xmb_connect_and_sync(XmbState *xmb);
 void xmb_update_and_draw(XmbState *xmb);
 void xmb_shutdown(XmbState *xmb);

@@ -467,7 +467,7 @@ static void fill_canyon_sky_tex(vita2d_texture *tex, float bass, float mid) {
     }
 }
 
-static void draw_vis_gaia(const VitaFinAssets *assets, const MusicCtx *c, vita2d_texture *sky_tex, vita2d_texture *earth, const SpaceStar *stars, float t) {
+static void draw_vis_gaia(const JellyXMBAssets *assets, const MusicCtx *c, vita2d_texture *sky_tex, vita2d_texture *earth, const SpaceStar *stars, float t) {
     if (sky_tex) {
         vita2d_draw_texture_scale(sky_tex, 0.0f, 0.0f, (float)SCREEN_W / 4.0f, (float)SCREEN_H / (float)SKY_TEX_H);
     }
@@ -514,7 +514,7 @@ static void draw_vis_gaia(const VitaFinAssets *assets, const MusicCtx *c, vita2d
     }
 }
 
-static void draw_vis_canyon(const VitaFinAssets *assets, const MusicCtx *c, vita2d_texture *canyon_sky, float t) {
+static void draw_vis_canyon(const JellyXMBAssets *assets, const MusicCtx *c, vita2d_texture *canyon_sky, float t) {
     if (canyon_sky) {
         fill_canyon_sky_tex(canyon_sky, c->bass, c->mid);
         vita2d_draw_texture_scale(canyon_sky, 0.0f, 0.0f, (float)SCREEN_W / 4.0f, (float)SCREEN_H / (float)SKY_TEX_H);
@@ -582,7 +582,7 @@ static void draw_vis_canyon(const VitaFinAssets *assets, const MusicCtx *c, vita
     }
 }
 
-static void draw_vis_classic(const VitaFinAssets *assets, const MusicCtx *c, float t) {
+static void draw_vis_classic(const JellyXMBAssets *assets, const MusicCtx *c, float t) {
     bg_update_and_draw(assets, 0.016f, 0.96f);
 
     uint8_t ar, ag, ab;
@@ -640,7 +640,7 @@ static void format_sec(uint64_t sec, char *dst, size_t sz) {
 }
 
 void music_player_run(
-    const VitaFinAssets *assets,
+    const JellyXMBAssets *assets,
     const char          *title,
     const char          *subtitle,
     const char          *stream_url,
@@ -650,7 +650,7 @@ void music_player_run(
     if (!ctx) return;
 
     init_dft_luts(ctx);
-    ctx->mutex          = sceKernelCreateMutex("VitaFinMusicMutex", 0, 0, NULL);
+    ctx->mutex          = sceKernelCreateMutex("JellyXMBMusicMutex", 0, 0, NULL);
     ctx->running        = true;
     ctx->paused         = false;
     ctx->wav_header_rem = 44;
@@ -688,10 +688,10 @@ void music_player_run(
     MusicCtx *ctx_ptr = ctx;
     SceUID net_th = -1;
     if (!ctx->demo_mode) {
-        net_th = sceKernelCreateThread("VitaFinMusicNet", net_stream_thread, 0x10000100, 0x18000, 0, 0, NULL);
+        net_th = sceKernelCreateThread("JellyXMBMusicNet", net_stream_thread, 0x10000100, 0x18000, 0, 0, NULL);
         if (net_th >= 0) sceKernelStartThread(net_th, sizeof(ctx_ptr), &ctx_ptr);
     }
-    SceUID play_th = sceKernelCreateThread("VitaFinMusicOut", playback_thread, 0x10000100, 0x8000, 0, 0, NULL);
+    SceUID play_th = sceKernelCreateThread("JellyXMBMusicOut", playback_thread, 0x10000100, 0x8000, 0, 0, NULL);
     if (play_th >= 0) sceKernelStartThread(play_th, sizeof(ctx_ptr), &ctx_ptr);
 
     Ps3VisualizerMode vis = PS3_VIS_GAIA;

@@ -1,5 +1,5 @@
-#ifndef VITAFIN_BG_H
-#define VITAFIN_BG_H
+#ifndef JELLYXMB_BG_H
+#define JELLYXMB_BG_H
 
 #include "assets.h"
 #include <stdbool.h>
@@ -29,8 +29,8 @@ void bg_shutdown(void);
 void bg_set_theme_mode(int theme_mode);
 int  bg_get_theme_mode(void);
 void bg_get_accent_rgb(uint8_t *r, uint8_t *g, uint8_t *b);
-void bg_update_and_draw(const VitaFinAssets *assets, float dt, float brightness);
-void bg_draw_brand_logo(const VitaFinAssets *assets, float x, float y, float icon_size, unsigned int font_size, float alpha);
+void bg_update_and_draw(const JellyXMBAssets *assets, float dt, float brightness);
+void bg_draw_brand_logo(const JellyXMBAssets *assets, float x, float y, float icon_size, unsigned int font_size, float alpha);
 void bg_draw_wrapped_text(vita2d_font *font, int x, int y, int max_w, int line_h, int max_lines, uint32_t color, unsigned int size, const char *text, bool centered);
 
 #endif

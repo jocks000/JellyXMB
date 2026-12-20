@@ -9,10 +9,10 @@ if(NOT DEFINED CMAKE_TOOLCHAIN_FILE)
   endif()
 endif()
 
-project(VitaFin C)
+project(JellyXMB C)
 include("${VITASDK}/share/vita.cmake" REQUIRED)
 
-set(VITA_APP_NAME "VitaFin")
+set(VITA_APP_NAME "JellyXMB")
 set(VITA_TITLEID  "VFIN00001")
 set(VITA_VERSION  "01.00")
 
@@ -76,7 +76,7 @@ target_link_libraries(${PROJECT_NAME}
 
 vita_create_self(${PROJECT_NAME}.self ${PROJECT_NAME} STRIPPED)
 
-file(GLOB_RECURSE VITAFIN_ASSETS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}"
+file(GLOB_RECURSE JELLYXMB_ASSETS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}"
   "assets/icons/*.png"
   "assets/visualizers/*.png"
   "assets/sounds/*.wav"
@@ -87,7 +87,7 @@ file(GLOB_RECURSE VITAFIN_ASSETS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}"
 
 set(VPK_ASSET_ARGS "")
 set(VPK_ASSET_DEPS "")
-foreach(ASSET_REL ${VITAFIN_ASSETS})
+foreach(ASSET_REL ${JELLYXMB_ASSETS})
   list(APPEND VPK_ASSET_ARGS "-a" "${CMAKE_CURRENT_SOURCE_DIR}/${ASSET_REL}=${ASSET_REL}")
   list(APPEND VPK_ASSET_DEPS "${CMAKE_CURRENT_SOURCE_DIR}/${ASSET_REL}")
 endforeach()

@@ -1,5 +1,5 @@
-#ifndef VITAFIN_AUDIO_H
-#define VITAFIN_AUDIO_H
+#ifndef JELLYXMB_AUDIO_H
+#define JELLYXMB_AUDIO_H
 
 #include <stdbool.h>
 

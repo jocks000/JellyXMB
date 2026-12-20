@@ -1,8 +1,8 @@
 $ErrorActionPreference = 'Stop'
 $vboxMgr = 'C:\Program Files\Oracle\VirtualBox\VBoxManage.exe'
 $installer = 'D:\VitaFin-Env\downloads\VirtualBox-7.2.24-175303-Win.exe'
-$iso = 'D:\VitaFin-Env\iso\VitaFinOS-KDE-1080p.iso'
-$vmName = 'VitaFinOS-KDE-1080p'
+$iso = 'D:\VitaFin-Env\iso\JellyXMBOS-KDE-1080p.iso'
+$vmName = 'JellyXMBOS-KDE-1080p'
 
 if (-not (Test-Path $vboxMgr)) {
     Write-Host "VirtualBox n'est pas encore installe."
@@ -30,7 +30,7 @@ if ($existing) {
 }
 
 Write-Host "Creation de la VM VirtualBox '$vmName' (4 Go RAM, 4 CPU, 1080p, VT-x + SSD virtuel 10 Go)..."
-$vdi = 'D:\VitaFin-Env\iso\VitaFinOS-TestSSD.vdi'
+$vdi = 'D:\VitaFin-Env\iso\JellyXMBOS-TestSSD.vdi'
 if (Test-Path $vdi) { Remove-Item -Force $vdi }
 & $vboxMgr createmedium disk --filename $vdi --size 10240 --format VDI
 & $vboxMgr createvm --name $vmName --ostype Debian_64 --register

@@ -28,22 +28,22 @@ $libs = @(
     '-lio', '-laudio', '-lrsx', '-lgcm_sys', '-lnet', '-lnetctl', '-lsysutil', '-lsysmodule', '-lrt', '-llv2', '-lm'
 )
 
-Write-Host '[1/4] Compiling VitaFin PS3 1080p ELF...'
+Write-Host '[1/4] Compiling JellyXMB PS3 1080p ELF...'
 & "$ppuBin\ppu-gcc.exe" -O2 -std=gnu99 -Wall -Wno-unused-parameter @incs -c "$ps3Dir\src\main_ps3.c" -o "$build\main_ps3.o"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & "$ppuBin\ppu-gcc.exe" -O2 @incs -c "$root\third_party\cjson\cJSON.c" -o "$build\cJSON.o"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-& "$ppuBin\ppu-gcc.exe" -B"$psl1ght\ppu\lib" -mcpu=cell "$build\main_ps3.o" "$build\cJSON.o" @libDirs @libs -o "$build\vitafin_ps3.elf"
+& "$ppuBin\ppu-gcc.exe" -B"$psl1ght\ppu\lib" -mcpu=cell "$build\main_ps3.o" "$build\cJSON.o" @libDirs @libs -o "$build\jellyxmb_ps3.elf"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $pyExe = 'D:\VitaFin-Env\ps3dev\MinGW\Python27\python.exe'
 
 Write-Host '[2/4] Signing EBOOT.BIN...'
-& "$ps3dev\bin\sprxlinker.exe" "$build\vitafin_ps3.elf"
-& "$ps3dev\bin\scetool.exe" -0 SELF -1 TRUE -s FALSE -2 04 -3 1070000052000001 -4 01000002 -5 NPDRM -6 0003004000000000 -A 0001000000000000 -b FREE -c FREE -d "UP0001-VFIN00001_00-0000111122223333" -e "$build\vitafin_ps3.elf" "$pkgDir\USRDIR\EBOOT.BIN"
+& "$ps3dev\bin\sprxlinker.exe" "$build\jellyxmb_ps3.elf"
+& "$ps3dev\bin\scetool.exe" -0 SELF -1 TRUE -s FALSE -2 04 -3 1070000052000001 -4 01000002 -5 NPDRM -6 0003004000000000 -A 0001000000000000 -b FREE -c FREE -d "UP0001-VFIN00001_00-0000111122223333" -e "$build\jellyxmb_ps3.elf" "$pkgDir\USRDIR\EBOOT.BIN"
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path "$pkgDir\USRDIR\EBOOT.BIN")) {
-    & $pyExe "$ps3dev\bin\fself.py" -n "$build\vitafin_ps3.elf" "$pkgDir\USRDIR\EBOOT.BIN"
+    & $pyExe "$ps3dev\bin\fself.py" -n "$build\jellyxmb_ps3.elf" "$pkgDir\USRDIR\EBOOT.BIN"
 }
 if (-not (Test-Path "$pkgDir\USRDIR\EBOOT.BIN")) { exit 1 }
 
@@ -55,12 +55,12 @@ $sfoXml = @"
 	<value name="ATTRIBUTE" type="integer">0</value>
 	<value name="BOOTABLE" type="integer">1</value>
 	<value name="CATEGORY" type="string">HG</value>
-	<value name="LICENSE" type="string">VitaFin PS3 1080p Jellyfin Client</value>
+	<value name="LICENSE" type="string">JellyXMB PS3 1080p Jellyfin Client</value>
 	<value name="PARENTAL_LEVEL" type="integer">0</value>
 	<value name="PS3_SYSTEM_VER" type="string">03.4000</value>
 	<value name="RESOLUTION" type="integer">63</value>
 	<value name="SOUND_FORMAT" type="integer">279</value>
-	<value name="TITLE" type="string">VitaFin 1080p</value>
+	<value name="TITLE" type="string">JellyXMB 1080p</value>
 	<value name="TITLE_ID" type="string">VFIN00001</value>
 	<value name="VERSION" type="string">01.00</value>
 </sfo>
@@ -95,13 +95,13 @@ Copy-Item "$root\assets\sounds\*.wav" "$pkgDir\USRDIR\assets\sounds\" -Force
 Copy-Item "$root\assets\fonts\xmb_regular.ttf" "$pkgDir\USRDIR\assets\fonts\" -Force
 
 if ($pyExe -and (Test-Path $pyExe)) {
-    & $pyExe "$ps3dev\bin\sfo.py" --title "VitaFin 1080p" --appid "VFIN00001" -f "$build\sfo.xml" "$pkgDir\PARAM.SFO"
-    Write-Host '[4/4] Packaging VitaFin-PS3-1080p.pkg...'
+    & $pyExe "$ps3dev\bin\sfo.py" --title "JellyXMB 1080p" --appid "VFIN00001" -f "$build\sfo.xml" "$pkgDir\PARAM.SFO"
+    Write-Host '[4/4] Packaging JellyXMB-PS3-1080p.pkg...'
     Push-Location $build
-    & $pyExe "$ps3dev\bin\pkg.py" --contentid "UP0001-VFIN00001_00-0000111122223333" "pkg/" "$root\dist\VitaFin-PS3-1080p.pkg"
+    & $pyExe "$ps3dev\bin\pkg.py" --contentid "UP0001-VFIN00001_00-0000111122223333" "pkg/" "$root\dist\JellyXMB-PS3-1080p.pkg"
     Pop-Location
     if (Test-Path "$ps3dev\bin\package_finalize.exe") {
-        & "$ps3dev\bin\package_finalize.exe" "$root\dist\VitaFin-PS3-1080p.pkg"
+        & "$ps3dev\bin\package_finalize.exe" "$root\dist\JellyXMB-PS3-1080p.pkg"
     }
 }
-Get-Item "$pkgDir\USRDIR\EBOOT.BIN", "$root\dist\VitaFin-PS3-1080p.pkg" -ErrorAction SilentlyContinue | Select-Object FullName, @{N='KB';E={[math]::Round($_.Length/1KB,1)}} | Format-Table -AutoSize
+Get-Item "$pkgDir\USRDIR\EBOOT.BIN", "$root\dist\JellyXMB-PS3-1080p.pkg" -ErrorAction SilentlyContinue | Select-Object FullName, @{N='KB';E={[math]::Round($_.Length/1KB,1)}} | Format-Table -AutoSize

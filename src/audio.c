@@ -193,10 +193,10 @@ bool audio_init(bool enabled) {
     int vol[2] = { SCE_AUDIO_VOLUME_0DB, SCE_AUDIO_VOLUME_0DB };
     sceAudioOutSetVolume(g_port, SCE_AUDIO_VOLUME_FLAG_L_CH | SCE_AUDIO_VOLUME_FLAG_R_CH, vol);
 
-    g_mutex = sceKernelCreateMutex("VitaFinAudioMutex", 0, 0, NULL);
+    g_mutex = sceKernelCreateMutex("JellyXMBAudioMutex", 0, 0, NULL);
     g_running = true;
     g_thread = sceKernelCreateThread(
-        "VitaFinAudioThread",
+        "JellyXMBAudioThread",
         audio_thread_func,
         0x10000100,
         0x8000,

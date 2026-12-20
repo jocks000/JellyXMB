@@ -1,4 +1,4 @@
-package com.vitafin.tv
+package com.jellyxmb.tv
 
 import android.content.Context
 import android.media.AudioAttributes

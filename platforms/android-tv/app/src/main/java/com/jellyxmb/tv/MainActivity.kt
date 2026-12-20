@@ -1,4 +1,4 @@
-package com.vitafin.tv
+package com.jellyxmb.tv
 
 import android.content.Intent
 import android.os.Bundle
@@ -10,7 +10,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 
 class MainActivity : AppCompatActivity() {
-    private lateinit var cfg: VitaFinConfig
+    private lateinit var cfg: JellyXMBConfig
     private lateinit var sound: SoundEngine
     private lateinit var xmbView: XmbRendererView
 
@@ -19,7 +19,7 @@ class MainActivity : AppCompatActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hideSystemUi()
 
-        cfg = VitaFinConfig.load(filesDir)
+        cfg = JellyXMBConfig.load(filesDir)
         I18n.setLang(cfg.language)
         sound = SoundEngine(this, cfg.enableXmbSounds)
 

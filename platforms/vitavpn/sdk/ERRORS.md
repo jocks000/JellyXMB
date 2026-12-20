@@ -1,6 +1,6 @@
-# Unified Error Codes (`VF-xxxx`) — VitaFin & VitaVPN
+# Unified Error Codes (`VF-xxxx`) — JellyXMB & VitaVPN
 
-All PS Vita apps (`VitaFin`, `VitaVPN-Installer`) and system plugins (`vitavpn.suprx`) share a unified error code catalog (`vitavpn/errors.h`) localized in **EN / FR / PT / ES**.
+All PS Vita apps (`JellyXMB`, `VitaVPN-Installer`) and system plugins (`vitavpn.suprx`) share a unified error code catalog (`vitavpn/errors.h`) localized in **EN / FR / PT / ES**.
 
 | Code | Category | English | Français | Português | Español |
 | :--- | :--- | :--- | :--- | :--- | :--- |

@@ -24,7 +24,7 @@
 #define SCREEN_H      544
 #define MAX_SEGMENTS  2048
 #define CACHE_SLOTS   4
-#define CACHE_DIR     "ux0:/data/VitaFin/cache"
+#define CACHE_DIR     "ux0:/data/JellyXMB/cache"
 
 typedef struct {
     char     path[48];
@@ -539,7 +539,7 @@ static int find_seg_for_ms(const HlsStream *hls, uint64_t target_ms) {
     return hls->seg_count - 1;
 }
 
-static void draw_player_hud(const VitaFinAssets *assets, const char *title, bool is_direct_play,
+static void draw_player_hud(const JellyXMBAssets *assets, const char *title, bool is_direct_play,
                             bool paused, uint64_t cur_ms, uint64_t total_ms) {
     vita2d_draw_rectangle(0, 0, SCREEN_W, 64, RGBA8(0, 0, 0, 175));
     vita2d_draw_rectangle(0, SCREEN_H - 102, SCREEN_W, 102, RGBA8(0, 0, 0, 190));
@@ -573,7 +573,7 @@ static void draw_player_hud(const VitaFinAssets *assets, const char *title, bool
     }
 }
 
-static void show_player_error(const VitaFinAssets *assets, const char *title, const char *msg) {
+static void show_player_error(const JellyXMBAssets *assets, const char *title, const char *msg) {
     SceCtrlData pad, old_pad;
     sceCtrlPeekBufferPositive(0, &old_pad, 1);
     for (int f = 0; f < 180; f++) {
@@ -597,8 +597,8 @@ static void show_player_error(const VitaFinAssets *assets, const char *title, co
     }
 }
 
-bool player_play_movie(const VitaFinAssets *assets, const VitaFinConfig *cfg, const JellyfinItem *item, bool is_direct_play) {
-    sceIoMkdir("ux0:/data/VitaFin", 0777);
+bool player_play_movie(const JellyXMBAssets *assets, const JellyXMBConfig *cfg, const JellyfinItem *item, bool is_direct_play) {
+    sceIoMkdir("ux0:/data/JellyXMB", 0777);
     sceIoMkdir(CACHE_DIR, 0777);
     cleanup_cache_files();
 
@@ -640,17 +640,17 @@ bool player_play_movie(const VitaFinAssets *assets, const VitaFinConfig *cfg, co
 
     sceSysmoduleLoadModule(SCE_SYSMODULE_AVPLAYER);
 
-    hls->mutex = sceKernelCreateMutex("VitaFinHlsMtx", 0, 0, NULL);
+    hls->mutex = sceKernelCreateMutex("JellyXMBHlsMtx", 0, 0, NULL);
     HlsStream *hls_arg = hls;
-    hls->prefetch_th = sceKernelCreateThread("VitaFinHlsPrefetch", hls_prefetch_thread, 0x10000100, 0x10000, 0, 0, NULL);
+    hls->prefetch_th = sceKernelCreateThread("JellyXMBHlsPrefetch", hls_prefetch_thread, 0x10000100, 0x10000, 0, 0, NULL);
     if (hls->prefetch_th >= 0) sceKernelStartThread(hls->prefetch_th, sizeof(hls_arg), &hls_arg);
 
     AvAudioCtx audio_ctx;
     memset(&audio_ctx, 0, sizeof(audio_ctx));
-    audio_ctx.mutex   = sceKernelCreateMutex("VitaFinAvAudMtx", 0, 0, NULL);
+    audio_ctx.mutex   = sceKernelCreateMutex("JellyXMBAvAudMtx", 0, 0, NULL);
     audio_ctx.running = true;
     AvAudioCtx *aud_arg = &audio_ctx;
-    SceUID audio_th = sceKernelCreateThread("VitaFinAvAudio", av_audio_thread, 0x10000100, 0x8000, 0, 0, NULL);
+    SceUID audio_th = sceKernelCreateThread("JellyXMBAvAudio", av_audio_thread, 0x10000100, 0x8000, 0, 0, NULL);
     if (audio_th >= 0) sceKernelStartThread(audio_th, sizeof(aud_arg), &aud_arg);
 
     SceCtrlData pad, old_pad;

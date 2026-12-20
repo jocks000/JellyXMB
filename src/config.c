@@ -7,10 +7,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-void config_set_defaults(VitaFinConfig *cfg) {
+void config_set_defaults(JellyXMBConfig *cfg) {
     memset(cfg, 0, sizeof(*cfg));
     snprintf(cfg->server_url, sizeof(cfg->server_url), "http://192.168.1.100:8096");
-    snprintf(cfg->device_id, sizeof(cfg->device_id), "psvita-vitafin-001");
+    snprintf(cfg->device_id, sizeof(cfg->device_id), "psvita-jellyxmb-001");
     snprintf(cfg->language, sizeof(cfg->language), "en");
     cfg->max_video_bitrate  = 4000000;
     cfg->theme_mode         = 0;
@@ -26,13 +26,18 @@ static void copy_json_str(const cJSON *obj, const char *key, char *dst, size_t d
     }
 }
 
-bool config_load(VitaFinConfig *cfg) {
+bool config_load(JellyXMBConfig *cfg) {
     config_set_defaults(cfg);
 
-    SceUID fd = sceIoOpen(VITAFIN_CONFIG_PATH, SCE_O_RDONLY, 0);
+    bool migrated = false;
+    SceUID fd = sceIoOpen(JELLYXMB_CONFIG_PATH, SCE_O_RDONLY, 0);
     if (fd < 0) {
-        config_save(cfg);
-        return false;
+        fd = sceIoOpen("ux0:data/VitaFin/config.json", SCE_O_RDONLY, 0);
+        if (fd < 0) {
+            config_save(cfg);
+            return false;
+        }
+        migrated = true;
     }
 
     SceOff size = sceIoLseek(fd, 0, SCE_SEEK_END);
@@ -83,12 +88,13 @@ bool config_load(VitaFinConfig *cfg) {
     if (cJSON_IsBool(fbd)) cfg->first_boot_done = cJSON_IsTrue(fbd);
 
     cJSON_Delete(root);
+    if (migrated) config_save(cfg);
     return true;
 }
 
-bool config_save(const VitaFinConfig *cfg) {
+bool config_save(const JellyXMBConfig *cfg) {
     sceIoMkdir("ux0:data", 0777);
-    sceIoMkdir(VITAFIN_DATA_DIR, 0777);
+    sceIoMkdir(JELLYXMB_DATA_DIR, 0777);
 
     cJSON *root = cJSON_CreateObject();
     if (!root) return false;
@@ -110,7 +116,7 @@ bool config_save(const VitaFinConfig *cfg) {
     cJSON_Delete(root);
     if (!json) return false;
 
-    SceUID fd = sceIoOpen(VITAFIN_CONFIG_PATH, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777);
+    SceUID fd = sceIoOpen(JELLYXMB_CONFIG_PATH, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777);
     if (fd < 0) {
         free(json);
         return false;

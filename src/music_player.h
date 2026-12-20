@@ -1,5 +1,5 @@
-#ifndef VITAFIN_MUSIC_PLAYER_H
-#define VITAFIN_MUSIC_PLAYER_H
+#ifndef JELLYXMB_MUSIC_PLAYER_H
+#define JELLYXMB_MUSIC_PLAYER_H
 
 #include "assets.h"
 #include <vita2d.h>
@@ -13,7 +13,7 @@ typedef enum {
 } Ps3VisualizerMode;
 
 void music_player_run(
-    const VitaFinAssets *assets,
+    const JellyXMBAssets *assets,
     const char          *title,
     const char          *subtitle,
     const char          *stream_url,

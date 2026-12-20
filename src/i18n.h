@@ -1,5 +1,5 @@
-#ifndef VITAFIN_I18N_H
-#define VITAFIN_I18N_H
+#ifndef JELLYXMB_I18N_H
+#define JELLYXMB_I18N_H
 
 typedef enum {
     LANG_FR = 0,
@@ -10,7 +10,7 @@ typedef enum {
     LANG_IT,
     LANG_NL,
     LANG_COUNT
-} VitaFinLang;
+} JellyXMBLang;
 
 typedef enum {
     STR_APP_OFFLINE = 0,
@@ -88,12 +88,12 @@ typedef enum {
     STR_COUNT
 } StrId;
 
-VitaFinLang i18n_detect_system_lang(void);
-VitaFinLang i18n_lang_from_code(const char *code);
-const char *i18n_lang_to_code(VitaFinLang lang);
-const char *i18n_lang_display_name(VitaFinLang lang);
-void        i18n_set_lang(VitaFinLang lang);
-VitaFinLang i18n_get_lang(void);
+JellyXMBLang i18n_detect_system_lang(void);
+JellyXMBLang i18n_lang_from_code(const char *code);
+const char *i18n_lang_to_code(JellyXMBLang lang);
+const char *i18n_lang_display_name(JellyXMBLang lang);
+void        i18n_set_lang(JellyXMBLang lang);
+JellyXMBLang i18n_get_lang(void);
 const char *i18n_str(StrId id);
 const char *i18n_theme_name(int theme_mode);
 

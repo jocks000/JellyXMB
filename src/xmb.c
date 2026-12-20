@@ -37,7 +37,7 @@ static const XmbCategoryDef kCategories[XMB_CAT_COUNT] = {
 static SceCtrlData g_old_pad;
 
 static const char *dashboard_cat_label(void) {
-    VitaFinLang l = i18n_get_lang();
+    JellyXMBLang l = i18n_get_lang();
     if (l == LANG_FR) return "Dashboard";
     if (l == LANG_PT) return "Painel";
     if (l == LANG_ES) return "Panel";
@@ -394,7 +394,7 @@ static void populate_static_menus(XmbState *xmb) {
     }
 }
 
-void xmb_init(XmbState *xmb, VitaFinConfig *cfg, VitaFinAssets *assets) {
+void xmb_init(XmbState *xmb, JellyXMBConfig *cfg, JellyXMBAssets *assets) {
     memset(xmb, 0, sizeof(*xmb));
     memset(&g_old_pad, 0, sizeof(g_old_pad));
     xmb->cfg         = cfg;
@@ -552,7 +552,7 @@ static void handle_action(XmbState *xmb) {
     if (cat == XMB_CAT_SETTINGS) {
         audio_play(XMB_SND_DECIDE);
         if (idx == 0) {
-            VitaFinLang next = (VitaFinLang)(((int)i18n_get_lang() + 1) % LANG_COUNT);
+            JellyXMBLang next = (JellyXMBLang)(((int)i18n_get_lang() + 1) % LANG_COUNT);
             i18n_set_lang(next);
             snprintf(xmb->cfg->language, sizeof(xmb->cfg->language), "%s", i18n_lang_to_code(next));
         } else if (idx == 1) {
@@ -686,7 +686,7 @@ void xmb_update_and_draw(XmbState *xmb) {
     bg_draw_brand_logo(xmb->assets, 26.0f, 12.0f, 28.0f, 22, 0.92f);
     vita2d_font *fnt_ui = xmb->assets->font_regular ? xmb->assets->font_regular : xmb->assets->font_light;
     if (fnt_ui) {
-        vita2d_font_draw_text(fnt_ui, 152, 34, RGBA8(185, 220, 255, 210), 16,
+        vita2d_font_draw_text(fnt_ui, 178, 34, RGBA8(185, 220, 255, 210), 16,
                               xmb->jf_status.connected ? xmb->jf_status.server_name : i18n_str(STR_APP_OFFLINE));
         vita2d_font_draw_text(fnt_ui, SCREEN_W - 246, 34, RGBA8(235, 244, 255, 228), 18, xmb->clock_str);
     }

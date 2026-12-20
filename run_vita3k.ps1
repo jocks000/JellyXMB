@@ -8,12 +8,12 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-if ($Rebuild -or -not (Test-Path "$PSScriptRoot\build\VitaFin.vpk")) {
+if ($Rebuild -or -not (Test-Path "$PSScriptRoot\build\JellyXMB.vpk")) {
     & "$PSScriptRoot\build.ps1"
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
-$cfgDir  = Join-Path $env:APPDATA "Vita3K\Vita3K\ux0\data\VitaFin"
+$cfgDir  = Join-Path $env:APPDATA "Vita3K\Vita3K\ux0\data\JellyXMB"
 $cfgPath = Join-Path $cfgDir "config.json"
 if ($ServerUrl -or $Username -or $Password) {
     New-Item -ItemType Directory -Force -Path $cfgDir | Out-Null
@@ -24,7 +24,7 @@ if ($ServerUrl -or $Username -or $Password) {
             password           = ""
             access_token       = ""
             user_id            = ""
-            device_id          = "psvita-vitafin-001"
+            device_id          = "psvita-jellyxmb-001"
             language           = "en"
             max_video_bitrate  = 4000000
             theme_mode         = 0
@@ -40,13 +40,13 @@ if ($ServerUrl -or $Username -or $Password) {
     Write-Host "Updated Vita3K config: $cfgPath"
 }
 
-$vpk = Join-Path $PSScriptRoot "build\VitaFin.vpk"
+$vpk = Join-Path $PSScriptRoot "build\JellyXMB.vpk"
 $appDir = Join-Path $env:APPDATA "Vita3K\Vita3K\ux0\app\VFIN00001"
 $sevenZip = "C:\Users\Public\VitaSDK-Env\tools\7z\x64\7za.exe"
 if ((Test-Path $appDir) -and (Test-Path $sevenZip)) {
     Write-Host "Updating installed Vita3K app ($appDir)..."
     & $sevenZip x -y "-o$appDir" "$vpk" | Out-Null
 }
-Write-Host "Launching VitaFin in Vita3K..."
+Write-Host "Launching JellyXMB in Vita3K..."
 Write-Host "Vita3K controls: Arrows = D-Pad | X = Cross | C = Circle | S = Square | D = Triangle | Enter = Start"
 Start-Process -FilePath "$Vita3KDir\Vita3K.exe" -ArgumentList "--frontend", "sdl", "`"$vpk`"" -WorkingDirectory $Vita3KDir

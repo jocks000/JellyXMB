@@ -11,9 +11,9 @@
         android:allowBackup="true"
         android:banner="@drawable/tv_banner"
         android:icon="@mipmap/ic_launcher"
-        android:label="VitaFin"
+        android:label="JellyXMB"
         android:supportsRtl="true"
-        android:theme="@style/Theme.VitaFinTV"
+        android:theme="@style/Theme.JellyXMBTV"
         android:usesCleartextTraffic="true">
 
         <activity

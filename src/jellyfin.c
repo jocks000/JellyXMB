@@ -85,15 +85,15 @@ void jellyfin_net_shutdown(void) {
     g_net_ready = false;
 }
 
-static void build_auth_header(const VitaFinConfig *cfg, char *dst, size_t dst_sz) {
+static void build_auth_header(const JellyXMBConfig *cfg, char *dst, size_t dst_sz) {
     if (cfg->access_token[0]) {
         snprintf(dst, dst_sz,
-            "X-Emby-Authorization: MediaBrowser Client=\"VitaFin\", Device=\"PS Vita\", "
+            "X-Emby-Authorization: MediaBrowser Client=\"JellyXMB\", Device=\"PS Vita\", "
             "DeviceId=\"%s\", Version=\"0.1.0\", Token=\"%s\"",
             cfg->device_id, cfg->access_token);
     } else {
         snprintf(dst, dst_sz,
-            "X-Emby-Authorization: MediaBrowser Client=\"VitaFin\", Device=\"PS Vita\", "
+            "X-Emby-Authorization: MediaBrowser Client=\"JellyXMB\", Device=\"PS Vita\", "
             "DeviceId=\"%s\", Version=\"0.1.0\"",
             cfg->device_id);
     }
@@ -231,7 +231,7 @@ static bool read_vpn_last_err(char *out, size_t out_sz) {
     return (out[0] && strcmp(out, "VF-0000") != 0);
 }
 
-static long http_request_scenet(const VitaFinConfig *cfg, const char *method, const char *full_url,
+static long http_request_scenet(const JellyXMBConfig *cfg, const char *method, const char *full_url,
                                 const char *post_body, MemBuf *out, char *err_buf, size_t err_sz) {
     if (strncasecmp(full_url, "http://", 7) != 0) return -2;
     const char *hp = full_url + 7;
@@ -397,7 +397,7 @@ static long http_request_scenet(const VitaFinConfig *cfg, const char *method, co
     return http_code;
 }
 
-static long http_request(const VitaFinConfig *cfg, const char *path, const char *post_body, MemBuf *out, char *err_buf, size_t err_sz) {
+static long http_request(const JellyXMBConfig *cfg, const char *path, const char *post_body, MemBuf *out, char *err_buf, size_t err_sz) {
     memset(out, 0, sizeof(*out));
     if (g_net_mtx >= 0) sceKernelLockMutex(g_net_mtx, 1, NULL);
     vvpn_i18n_set_lang(vvpn_i18n_from_code(cfg->language));
@@ -464,7 +464,7 @@ static long http_request(const VitaFinConfig *cfg, const char *path, const char 
     return (res == CURLE_OK) ? http_code : -1;
 }
 
-bool jellyfin_ping(const VitaFinConfig *cfg, JellyfinStatus *status) {
+bool jellyfin_ping(const JellyXMBConfig *cfg, JellyfinStatus *status) {
     memset(status, 0, sizeof(*status));
     vvpn_i18n_set_lang(vvpn_i18n_from_code(cfg->language));
     MemBuf mb;
@@ -496,7 +496,7 @@ bool jellyfin_ping(const VitaFinConfig *cfg, JellyfinStatus *status) {
     return true;
 }
 
-bool jellyfin_authenticate(VitaFinConfig *cfg, JellyfinStatus *status) {
+bool jellyfin_authenticate(JellyXMBConfig *cfg, JellyfinStatus *status) {
     cJSON *body = cJSON_CreateObject();
     cJSON_AddStringToObject(body, "Username", cfg->username);
     cJSON_AddStringToObject(body, "Pw",       cfg->password);
@@ -541,7 +541,7 @@ bool jellyfin_authenticate(VitaFinConfig *cfg, JellyfinStatus *status) {
     return ok;
 }
 
-int jellyfin_get_views(const VitaFinConfig *cfg, JellyfinView *views, int max_views) {
+int jellyfin_get_views(const JellyXMBConfig *cfg, JellyfinView *views, int max_views) {
     if (!cfg->user_id[0] || !cfg->access_token[0]) return 0;
 
     char path[128];
@@ -684,7 +684,7 @@ static int parse_items_array(const cJSON *root, JellyfinItem *out, int max_items
     return count;
 }
 
-int jellyfin_get_items(const VitaFinConfig *cfg, const char *parent_id, JellyfinItem *items, int max_items) {
+int jellyfin_get_items(const JellyXMBConfig *cfg, const char *parent_id, JellyfinItem *items, int max_items) {
     if (!cfg->user_id[0] || !cfg->access_token[0]) return 0;
 
     char path[384];
@@ -707,7 +707,7 @@ int jellyfin_get_items(const VitaFinConfig *cfg, const char *parent_id, Jellyfin
     return n;
 }
 
-int jellyfin_get_resume(const VitaFinConfig *cfg, JellyfinItem *items, int max_items) {
+int jellyfin_get_resume(const JellyXMBConfig *cfg, JellyfinItem *items, int max_items) {
     if (!cfg->user_id[0] || !cfg->access_token[0]) return 0;
 
     char path[256];
@@ -729,7 +729,7 @@ int jellyfin_get_resume(const VitaFinConfig *cfg, JellyfinItem *items, int max_i
     return n;
 }
 
-uint8_t *jellyfin_fetch_poster_raw(const VitaFinConfig *cfg, const char *image_item_id, const char *image_tag, int max_w, int max_h, size_t *out_size) {
+uint8_t *jellyfin_fetch_poster_raw(const JellyXMBConfig *cfg, const char *image_item_id, const char *image_tag, int max_w, int max_h, size_t *out_size) {
     if (out_size) *out_size = 0;
     if (!cfg || !image_item_id || !image_item_id[0]) return NULL;
 
@@ -753,7 +753,7 @@ uint8_t *jellyfin_fetch_poster_raw(const VitaFinConfig *cfg, const char *image_i
     return mb.data;
 }
 
-vita2d_texture *jellyfin_fetch_poster(const VitaFinConfig *cfg, const JellyfinItem *item, int max_w, int max_h) {
+vita2d_texture *jellyfin_fetch_poster(const JellyXMBConfig *cfg, const JellyfinItem *item, int max_w, int max_h) {
     if (!item || !item->has_primary_image || !item->image_item_id[0]) return NULL;
     size_t sz = 0;
     uint8_t *raw = jellyfin_fetch_poster_raw(cfg, item->image_item_id, item->primary_image_tag, max_w, max_h, &sz);
@@ -763,7 +763,7 @@ vita2d_texture *jellyfin_fetch_poster(const VitaFinConfig *cfg, const JellyfinIt
     return tex;
 }
 
-bool jellyfin_dashboard_scan_libraries(const VitaFinConfig *cfg) {
+bool jellyfin_dashboard_scan_libraries(const JellyXMBConfig *cfg) {
     if (!cfg || !cfg->access_token[0]) return false;
     MemBuf mb;
     long code = http_request(cfg, "/Library/Refresh", "", &mb, NULL, 0);
@@ -771,7 +771,7 @@ bool jellyfin_dashboard_scan_libraries(const VitaFinConfig *cfg) {
     return (code >= 200 && code < 300);
 }
 
-int jellyfin_dashboard_get_sessions(const VitaFinConfig *cfg, char *summary, size_t sum_sz) {
+int jellyfin_dashboard_get_sessions(const JellyXMBConfig *cfg, char *summary, size_t sum_sz) {
     if (summary && sum_sz > 0) summary[0] = '\0';
     if (!cfg || !cfg->access_token[0]) return 0;
     MemBuf mb;
@@ -806,7 +806,7 @@ int jellyfin_dashboard_get_sessions(const VitaFinConfig *cfg, char *summary, siz
     return total;
 }
 
-bool jellyfin_dashboard_get_system_info(const VitaFinConfig *cfg, char *os_out, size_t os_sz, char *arch_out, size_t arch_sz) {
+bool jellyfin_dashboard_get_system_info(const JellyXMBConfig *cfg, char *os_out, size_t os_sz, char *arch_out, size_t arch_sz) {
     if (os_out && os_sz > 0) os_out[0] = '\0';
     if (arch_out && arch_sz > 0) arch_out[0] = '\0';
     if (!cfg || !cfg->access_token[0]) return false;
@@ -837,7 +837,7 @@ bool jellyfin_can_direct_play(const JellyfinItem *item) {
     return v_ok && a_ok;
 }
 
-void jellyfin_resolve_hls(const VitaFinConfig *cfg, const JellyfinItem *item, char *out_session_id, size_t sess_sz, char *out_ms_id, size_t ms_sz, char *out_url, size_t out_sz) {
+void jellyfin_resolve_hls(const JellyXMBConfig *cfg, const JellyfinItem *item, char *out_session_id, size_t sess_sz, char *out_ms_id, size_t ms_sz, char *out_url, size_t out_sz) {
     snprintf(out_ms_id, ms_sz, "%s", item->id);
     if (cfg->user_id[0] && cfg->access_token[0]) {
         char pb_path[192];
@@ -884,7 +884,7 @@ void jellyfin_resolve_hls(const VitaFinConfig *cfg, const JellyfinItem *item, ch
     build_clean_url(cfg->server_url, hls_path, out_url, out_sz);
 }
 
-void jellyfin_report_playback(const VitaFinConfig *cfg, const char *item_id, const char *ms_id, const char *play_session_id, bool started) {
+void jellyfin_report_playback(const JellyXMBConfig *cfg, const char *item_id, const char *ms_id, const char *play_session_id, bool started) {
     if (!cfg->access_token[0] || !item_id || !item_id[0]) return;
     cJSON *req = cJSON_CreateObject();
     cJSON_AddStringToObject(req, "ItemId", item_id);
@@ -898,7 +898,7 @@ void jellyfin_report_playback(const VitaFinConfig *cfg, const char *item_id, con
     free(body);
 }
 
-void jellyfin_stop_transcode(const VitaFinConfig *cfg, const char *play_session_id) {
+void jellyfin_stop_transcode(const JellyXMBConfig *cfg, const char *play_session_id) {
     if (!cfg->server_url[0]) return;
     char path[256], url[512];
     snprintf(path, sizeof(path),
@@ -941,7 +941,7 @@ void jellyfin_stop_transcode(const VitaFinConfig *cfg, const char *play_session_
     curl_slist_free_all(hdrs);
 }
 
-void jellyfin_build_audio_url(const VitaFinConfig *cfg, const JellyfinItem *item, char *out_url, size_t out_sz) {
+void jellyfin_build_audio_url(const JellyXMBConfig *cfg, const JellyfinItem *item, char *out_url, size_t out_sz) {
     char aud_path[256];
     snprintf(aud_path, sizeof(aud_path),
         "/Audio/%s/stream.wav?static=false&AudioCodec=pcm_s16le"

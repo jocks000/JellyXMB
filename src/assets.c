@@ -103,7 +103,7 @@ vita2d_texture *assets_load_image_file(const char *path) {
     return tex;
 }
 
-bool assets_load(VitaFinAssets *assets) {
+bool assets_load(JellyXMBAssets *assets) {
     memset(assets, 0, sizeof(*assets));
 
     for (int i = 0; i < ICON_COUNT; i++) {
@@ -119,7 +119,7 @@ bool assets_load(VitaFinAssets *assets) {
     return (assets->font_regular != NULL);
 }
 
-void assets_unload(VitaFinAssets *assets) {
+void assets_unload(JellyXMBAssets *assets) {
     vita2d_wait_rendering_done();
     for (int i = 0; i < ICON_COUNT; i++) {
         if (assets->icons[i]) {

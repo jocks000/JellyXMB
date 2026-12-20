@@ -1,4 +1,4 @@
-package com.vitafin.tv
+package com.jellyxmb.tv
 
 import android.graphics.Color
 import android.os.Bundle
@@ -61,7 +61,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         msId = intent.getStringExtra("ms_id") ?: ""
         playSid = intent.getStringExtra("play_sid") ?: ""
 
-        val cfg = VitaFinConfig.load(filesDir)
+        val cfg = JellyXMBConfig.load(filesDir)
         val headers = HashMap<String, String>()
         headers["Authorization"] = JellyfinClient.authHeader(cfg)
         headers["X-Emby-Authorization"] = JellyfinClient.authHeader(cfg)
@@ -130,7 +130,7 @@ class VideoPlayerActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        val cfg = VitaFinConfig.load(filesDir)
+        val cfg = JellyXMBConfig.load(filesDir)
         netExec.execute { JellyfinClient.reportSession(cfg, itemId, msId, playSid, false) }
         player?.release()
         player = null

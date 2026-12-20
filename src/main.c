@@ -35,11 +35,11 @@ int main(void) {
     sceCommonDialogConfigParamInit(&cd_param);
     sceCommonDialogSetConfigParam(&cd_param);
 
-    VitaFinConfig cfg;
+    JellyXMBConfig cfg;
     config_load(&cfg);
     i18n_set_lang(i18n_lang_from_code(cfg.language));
 
-    VitaFinAssets assets;
+    JellyXMBAssets assets;
     assets_load(&assets);
 
     bg_init(cfg.theme_mode);

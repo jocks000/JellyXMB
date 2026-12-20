@@ -211,38 +211,38 @@ static const char *kStr[LANG_COUNT][PS_STR_COUNT] = {
     { "Server", "Resume", "Movies", "TV Shows", "Music", "Settings", "Offline", "(none)", "On", "Off", "Yes", "No",
       "Connect / Refresh Jellyfin", "Configure Server (Safe Mode)", "Active user", "Exit to PS3 XMB",
       "Language", "XMB Theme", "XMB Sounds", "Direct Play (1080p)", "Max Bitrate",
-      "PS3 Gameboot Preview (1080p)", "PS3 Visualizers (1080p)", "Press X to continue", "VitaFin Safe Mode  -  PS3 1080p Setup",
-      "1. Server URL: ", "2. Language: < ", "3. Test Jellyfin Connection", "4. Return to VitaFin XMB", "X: Select    Triangle: Refresh    PS: Exit" },
+      "PS3 Gameboot Preview (1080p)", "PS3 Visualizers (1080p)", "Press X to continue", "JellyXMB Safe Mode  -  PS3 1080p Setup",
+      "1. Server URL: ", "2. Language: < ", "3. Test Jellyfin Connection", "4. Return to JellyXMB XMB", "X: Select    Triangle: Refresh    PS: Exit" },
     { "Serveur", "Reprendre", "Films", "Series", "Musique", "Parametres", "Hors ligne", "(aucun)", "Actives", "Desactives", "Oui", "Non",
       "Connexion / Actualiser Jellyfin", "Configurer le serveur (Recovery)", "Utilisateur actif", "Quitter vers le XMB PS3",
       "Langue", "Theme XMB", "Sons XMB", "Lecture directe (1080p)", "Debit max",
-      "Apercu Gameboot PS3 (1080p)", "Visualiseurs PS3 (1080p)", "Appuyez sur X pour continuer", "Mode sans echec VitaFin  -  PS3 1080p",
-      "1. URL du serveur : ", "2. Langue : < ", "3. Tester la connexion Jellyfin", "4. Retour au XMB VitaFin", "X : Selectionner    Triangle : Actualiser    PS : Quitter" },
+      "Apercu Gameboot PS3 (1080p)", "Visualiseurs PS3 (1080p)", "Appuyez sur X pour continuer", "Mode sans echec JellyXMB  -  PS3 1080p",
+      "1. URL du serveur : ", "2. Langue : < ", "3. Tester la connexion Jellyfin", "4. Retour au XMB JellyXMB", "X : Selectionner    Triangle : Actualiser    PS : Quitter" },
     { "Servidor", "Reanudar", "Peliculas", "Series", "Musica", "Ajustes", "Sin conexion", "(ninguno)", "Activado", "Desactivado", "Si", "No",
       "Conectar / Actualizar Jellyfin", "Configurar servidor (Modo seguro)", "Usuario activo", "Salir al XMB PS3",
       "Idioma", "Tema XMB", "Sonidos XMB", "Reproduccion directa (1080p)", "Tasa maxima",
-      "Vista previa Gameboot PS3 (1080p)", "Visualizadores PS3 (1080p)", "Pulsa X para continuar", "Modo seguro VitaFin  -  PS3 1080p",
-      "1. URL del servidor: ", "2. Idioma: < ", "3. Probar conexion Jellyfin", "4. Volver a VitaFin XMB", "X: Seleccionar    Triangulo: Actualizar    PS: Salir" },
+      "Vista previa Gameboot PS3 (1080p)", "Visualizadores PS3 (1080p)", "Pulsa X para continuar", "Modo seguro JellyXMB  -  PS3 1080p",
+      "1. URL del servidor: ", "2. Idioma: < ", "3. Probar conexion Jellyfin", "4. Volver a JellyXMB XMB", "X: Seleccionar    Triangulo: Actualizar    PS: Salir" },
     { "Servidor", "Retomar", "Filmes", "Series", "Musica", "Definicoes", "Offline", "(nenhum)", "Ligado", "Desligado", "Sim", "Nao",
       "Ligar / Atualizar Jellyfin", "Configurar servidor (Modo seguro)", "Utilizador ativo", "Sair para o XMB PS3",
       "Idioma", "Tema XMB", "Sons XMB", "Reproducao direta (1080p)", "Taxa maxima",
-      "Previa Gameboot PS3 (1080p)", "Visualizadores PS3 (1080p)", "Prima X para continuar", "Modo de seguranca VitaFin  -  PS3 1080p",
-      "1. URL do servidor: ", "2. Idioma: < ", "3. Testar ligacao Jellyfin", "4. Voltar ao VitaFin XMB", "X: Selecionar    Triangulo: Atualizar    PS: Sair" },
+      "Previa Gameboot PS3 (1080p)", "Visualizadores PS3 (1080p)", "Prima X para continuar", "Modo de seguranca JellyXMB  -  PS3 1080p",
+      "1. URL do servidor: ", "2. Idioma: < ", "3. Testar ligacao Jellyfin", "4. Voltar ao JellyXMB XMB", "X: Selecionar    Triangulo: Atualizar    PS: Sair" },
     { "Server", "Fortsetzen", "Filme", "Serien", "Musik", "Einstellungen", "Offline", "(keine)", "An", "Aus", "Ja", "Nein",
       "Jellyfin verbinden / aktualisieren", "Server einrichten (Sicherheitsmodus)", "Aktiver Benutzer", "Zum PS3-XMB beenden",
       "Sprache", "XMB-Design", "XMB-Tone", "Direktwiedergabe (1080p)", "Max. Bitrate",
-      "PS3 Gameboot Vorschau (1080p)", "PS3 Visualisierungen (1080p)", "X drucken zum Fortfahren", "VitaFin Sicherheitsmodus  -  PS3 1080p",
-      "1. Server-URL: ", "2. Sprache: < ", "3. Jellyfin-Verbindung testen", "4. Zuruck zu VitaFin XMB", "X: Auswahlen    Dreieck: Aktualisieren    PS: Beenden" },
+      "PS3 Gameboot Vorschau (1080p)", "PS3 Visualisierungen (1080p)", "X drucken zum Fortfahren", "JellyXMB Sicherheitsmodus  -  PS3 1080p",
+      "1. Server-URL: ", "2. Sprache: < ", "3. Jellyfin-Verbindung testen", "4. Zuruck zu JellyXMB XMB", "X: Auswahlen    Dreieck: Aktualisieren    PS: Beenden" },
     { "Server", "Riprendi", "Film", "Serie TV", "Musica", "Impostazioni", "Offline", "(nessuno)", "Attivi", "Disattivi", "Si", "No",
       "Connetti / Aggiorna Jellyfin", "Configura server (Modalita sicura)", "Utente attivo", "Esci verso XMB PS3",
       "Lingua", "Tema XMB", "Suoni XMB", "Riproduzione diretta (1080p)", "Bitrate massimo",
-      "Anteprima Gameboot PS3 (1080p)", "Visualizzatori PS3 (1080p)", "Premi X per continuare", "Modalita sicura VitaFin  -  PS3 1080p",
-      "1. URL server: ", "2. Lingua: < ", "3. Testa connessione Jellyfin", "4. Torna a VitaFin XMB", "X: Seleziona    Triangolo: Aggiorna    PS: Esci" },
+      "Anteprima Gameboot PS3 (1080p)", "Visualizzatori PS3 (1080p)", "Premi X per continuare", "Modalita sicura JellyXMB  -  PS3 1080p",
+      "1. URL server: ", "2. Lingua: < ", "3. Testa connessione Jellyfin", "4. Torna a JellyXMB XMB", "X: Seleziona    Triangolo: Aggiorna    PS: Esci" },
     { "Server", "Hervatten", "Films", "Series", "Muziek", "Instellingen", "Offline", "(geen)", "Aan", "Uit", "Ja", "Nee",
       "Jellyfin verbinden / vernieuwen", "Server instellen (Veilige modus)", "Actieve gebruiker", "Terug naar PS3 XMB",
       "Taal", "XMB-thema", "XMB-geluiden", "Direct afspelen (1080p)", "Max. bitrate",
-      "PS3 Gameboot Voorbeeld (1080p)", "PS3 Visualisaties (1080p)", "Druk op X om door te gaan", "VitaFin Veilige modus  -  PS3 1080p",
-      "1. Server-URL: ", "2. Taal: < ", "3. Jellyfin-verbinding testen", "4. Terug naar VitaFin XMB", "X: Selecteren    Driehoek: Vernieuwen    PS: Afsluiten" }
+      "PS3 Gameboot Voorbeeld (1080p)", "PS3 Visualisaties (1080p)", "Druk op X om door te gaan", "JellyXMB Veilige modus  -  PS3 1080p",
+      "1. Server-URL: ", "2. Taal: < ", "3. Jellyfin-verbinding testen", "4. Terug naar JellyXMB XMB", "X: Selecteren    Driehoek: Vernieuwen    PS: Afsluiten" }
 };
 
 static const char *L(PsStr id) {
@@ -739,7 +739,7 @@ int main(int argc, char **argv) {
 
     memset(&g_cfg, 0, sizeof(g_cfg));
     snprintf(g_cfg.server_url, sizeof(g_cfg.server_url), "http://192.168.1.100:8096");
-    snprintf(g_cfg.device_id, sizeof(g_cfg.device_id), "vitafin-ps3-1080p");
+    snprintf(g_cfg.device_id, sizeof(g_cfg.device_id), "jellyxmb-ps3-1080p");
     snprintf(g_cfg.language, sizeof(g_cfg.language), "en");
     g_cfg.max_video_bitrate = 12000000;
     g_cfg.enable_sounds = true;
@@ -899,7 +899,7 @@ int main(int argc, char **argv) {
             draw_tex(&g_icons[ICO_JELLYFIN], 24, 14, 26, 26, rgba32(245, 250, 255, 235));
             SetFontSize(16, 20);
             SetFontColor(rgba32(245, 250, 255, 235), 0);
-            DrawString(56, 17, "VitaFin PS3 1080p");
+            DrawString(56, 17, "JellyXMB PS3 1080p");
             SetFontSize(12, 16);
             SetFontColor(rgba32(185, 222, 255, 215), 0);
             DrawString(245, 20, g_connected ? g_srv_name : (char *)L(PS_OFFLINE));

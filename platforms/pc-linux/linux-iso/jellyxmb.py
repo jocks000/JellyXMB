@@ -18,11 +18,11 @@ gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Gdk, GLib, Gtk
 
 VW, VH = 1920.0, 1080.0
-ASSET_ROOT = "/usr/local/share/vitafin/assets"
+ASSET_ROOT = "/usr/local/share/jellyxmb/assets"
 if not os.path.isdir(ASSET_ROOT):
     ASSET_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../assets"))
 
-CFG_DIR = os.path.expanduser("~/.config/vitafin")
+CFG_DIR = os.path.expanduser("~/.config/jellyxmb")
 CFG_PATH = os.path.join(CFG_DIR, "config.json")
 
 PALETTES = [
@@ -64,11 +64,11 @@ I18N = {
         "srv_rec": "Configure Server (Safe Mode)", "srv_rec_sub": "URL, credentials & language",
         "srv_rec_ov": "Configure server address, account and display language.",
         "srv_user": "Active user",
-        "srv_inst": "Install VitaFinOS to SSD / SD (5 Go + Data)",
+        "srv_inst": "Install JellyXMBOS to SSD / SD (5 Go + Data)",
         "srv_inst_sub": "1 Go EFI + 4 Go OS + Writable User Partition",
-        "srv_inst_ov": "Install VitaFinOS onto SSD, NVMe, SD or USB with persistent user storage.",
-        "srv_kde": "Return to KDE Desktop", "srv_kde_sub": "Exit VitaFin fullscreen to KDE Plasma",
-        "srv_kde_ov": "Relaunch VitaFin anytime from the KDE desktop icon.",
+        "srv_inst_ov": "Install JellyXMBOS onto SSD, NVMe, SD or USB with persistent user storage.",
+        "srv_kde": "Return to KDE Desktop", "srv_kde_sub": "Exit JellyXMB fullscreen to KDE Plasma",
+        "srv_kde_ov": "Relaunch JellyXMB anytime from the KDE desktop icon.",
         "set_lang": "Language", "set_lang_sub": "Press Enter to cycle 7 languages",
         "set_theme": "XMB Theme", "set_theme_sub": "Auto monthly or fixed PS3 color",
         "set_snd": "XMB Sounds", "set_snd_sub": "PS3 navigation audio",
@@ -79,10 +79,10 @@ I18N = {
         "warn1": "WARNING: The developer of this client does not condone piracy.",
         "warn2": "However, you are legally warned that you are about to enjoy this app way too much.",
         "press_cont": "Press Enter to continue",
-        "rec_title": "VitaFin Safe Mode  -  Jellyfin Server Setup",
+        "rec_title": "JellyXMB Safe Mode  -  Jellyfin Server Setup",
         "rec_url": "1.  Jellyfin Server URL:   ", "rec_user": "2.  Username:   ",
         "rec_pass": "3.  Password:   ", "rec_lang": "4.  Language:   ",
-        "rec_test": "5.  Test Connection & Save", "rec_go": "6.  Continue to VitaFin XMB",
+        "rec_test": "5.  Test Connection & Save", "rec_go": "6.  Continue to JellyXMB XMB",
         "hint": "Enter: Select   |   Esc: Back   |   F5: Refresh   |   F11: Fullscreen   |   KDE Plasma 1080p",
         "vis_hint": "Visualizer: {}  (Left/Right, Esc=Back)",
         "toast_ok": "Connected: {}", "toast_err": "Offline: {}", "toast_no_player": "No video player found",
@@ -103,11 +103,11 @@ I18N = {
         "srv_rec": "Configurer le serveur (Mode Recovery)", "srv_rec_sub": "URL, identifiants et langue",
         "srv_rec_ov": "Configure l'adresse du serveur, le compte et la langue.",
         "srv_user": "Utilisateur actif",
-        "srv_inst": "Installer VitaFinOS sur SSD / SD (5 Go + Data)",
+        "srv_inst": "Installer JellyXMBOS sur SSD / SD (5 Go + Data)",
         "srv_inst_sub": "1 Go EFI + 4 Go OS + Partition Utilisateur",
-        "srv_inst_ov": "Installe VitaFinOS sur SSD, NVMe, SD ou USB avec partition utilisateur modifiable.",
+        "srv_inst_ov": "Installe JellyXMBOS sur SSD, NVMe, SD ou USB avec partition utilisateur modifiable.",
         "srv_kde": "Retour au bureau KDE", "srv_kde_sub": "Quitter le plein écran vers KDE Plasma",
-        "srv_kde_ov": "Relancez VitaFin à tout moment depuis l'icône sur le bureau KDE.",
+        "srv_kde_ov": "Relancez JellyXMB à tout moment depuis l'icône sur le bureau KDE.",
         "set_lang": "Langue", "set_lang_sub": "Appuyez sur Entrée pour choisir parmi 7 langues",
         "set_theme": "Thème XMB", "set_theme_sub": "Auto mensuel ou couleur PS3 fixe",
         "set_snd": "Sons XMB", "set_snd_sub": "Effets sonores PS3",
@@ -118,10 +118,10 @@ I18N = {
         "warn1": "AVERTISSEMENT : Le développeur de ce client ne cautionne pas le piratage.",
         "warn2": "Vous êtes légalement prévenu que vous allez beaucoup trop aimer cette application.",
         "press_cont": "Appuyez sur Entrée pour continuer",
-        "rec_title": "Mode sans échec VitaFin  -  Configuration Jellyfin",
+        "rec_title": "Mode sans échec JellyXMB  -  Configuration Jellyfin",
         "rec_url": "1.  URL du serveur Jellyfin :   ", "rec_user": "2.  Nom d'utilisateur :   ",
         "rec_pass": "3.  Mot de passe :   ", "rec_lang": "4.  Langue :   ",
-        "rec_test": "5.  Tester la connexion et enregistrer", "rec_go": "6.  Continuer vers le XMB VitaFin",
+        "rec_test": "5.  Tester la connexion et enregistrer", "rec_go": "6.  Continuer vers le XMB JellyXMB",
         "hint": "Entrée : Sélectionner   |   Échap : Retour   |   F5 : Actualiser   |   F11 : Plein écran   |   KDE Plasma 1080p",
         "vis_hint": "Visualiseur : {}  (Gauche/Droite, Échap=Retour)",
         "toast_ok": "Connecté : {}", "toast_err": "Hors ligne : {}", "toast_no_player": "Aucun lecteur vidéo trouvé",
@@ -142,11 +142,11 @@ I18N = {
         "srv_rec": "Configurar servidor (Modo seguro)", "srv_rec_sub": "URL, credenciales e idioma",
         "srv_rec_ov": "Configura la dirección del servidor, cuenta e idioma.",
         "srv_user": "Usuario activo",
-        "srv_inst": "Instalar VitaFinOS en SSD / SD (5 Go + Datos)",
+        "srv_inst": "Instalar JellyXMBOS en SSD / SD (5 Go + Datos)",
         "srv_inst_sub": "1 Go EFI + 4 Go OS + Partición de usuario",
-        "srv_inst_ov": "Instala VitaFinOS en SSD, NVMe, SD o USB con partición modificable.",
+        "srv_inst_ov": "Instala JellyXMBOS en SSD, NVMe, SD o USB con partición modificable.",
         "srv_kde": "Volver al escritorio KDE", "srv_kde_sub": "Salir de pantalla completa a KDE Plasma",
-        "srv_kde_ov": "Relanza VitaFin en cualquier momento desde el icono del escritorio.",
+        "srv_kde_ov": "Relanza JellyXMB en cualquier momento desde el icono del escritorio.",
         "set_lang": "Idioma", "set_lang_sub": "Pulsa Intro para cambiar entre 7 idiomas",
         "set_theme": "Tema XMB", "set_theme_sub": "Mensual automático o color PS3 fijo",
         "set_snd": "Sonidos XMB", "set_snd_sub": "Audio de navegación PS3",
@@ -157,10 +157,10 @@ I18N = {
         "warn1": "AVISO: El desarrollador de este cliente no aprueba la piratería.",
         "warn2": "Quedas legalmente avisado de que vas a disfrutar demasiado esta aplicación.",
         "press_cont": "Pulsa Intro para continuar",
-        "rec_title": "Modo seguro VitaFin  -  Servidor Jellyfin",
+        "rec_title": "Modo seguro JellyXMB  -  Servidor Jellyfin",
         "rec_url": "1.  URL del servidor Jellyfin:   ", "rec_user": "2.  Usuario:   ",
         "rec_pass": "3.  Contraseña:   ", "rec_lang": "4.  Idioma:   ",
-        "rec_test": "5.  Probar conexión y guardar", "rec_go": "6.  Continuar a VitaFin XMB",
+        "rec_test": "5.  Probar conexión y guardar", "rec_go": "6.  Continuar a JellyXMB XMB",
         "hint": "Intro: Seleccionar   |   Esc: Atrás   |   F5: Actualizar   |   F11: Pantalla completa   |   KDE Plasma 1080p",
         "vis_hint": "Visualizador: {}  (Izq/Der, Esc=Atrás)",
         "toast_ok": "Conectado: {}", "toast_err": "Sin conexión: {}", "toast_no_player": "No se encontró reproductor",
@@ -181,11 +181,11 @@ I18N = {
         "srv_rec": "Configurar servidor (Modo de segurança)", "srv_rec_sub": "URL, credenciais e idioma",
         "srv_rec_ov": "Configura o endereço do servidor, conta e idioma.",
         "srv_user": "Utilizador ativo",
-        "srv_inst": "Instalar VitaFinOS em SSD / SD (5 Go + Dados)",
+        "srv_inst": "Instalar JellyXMBOS em SSD / SD (5 Go + Dados)",
         "srv_inst_sub": "1 Go EFI + 4 Go OS + Partição de utilizador",
-        "srv_inst_ov": "Instala VitaFinOS em SSD, NVMe, SD ou USB com partição editável.",
+        "srv_inst_ov": "Instala JellyXMBOS em SSD, NVMe, SD ou USB com partição editável.",
         "srv_kde": "Voltar ao ambiente KDE", "srv_kde_sub": "Sair de ecrã inteiro para o KDE Plasma",
-        "srv_kde_ov": "Abra o VitaFin a qualquer momento pelo ícone no ambiente de trabalho.",
+        "srv_kde_ov": "Abra o JellyXMB a qualquer momento pelo ícone no ambiente de trabalho.",
         "set_lang": "Idioma", "set_lang_sub": "Prima Enter para alternar entre 7 idiomas",
         "set_theme": "Tema XMB", "set_theme_sub": "Mensal automático ou cor PS3 fixa",
         "set_snd": "Sons XMB", "set_snd_sub": "Áudio de navegação PS3",
@@ -196,10 +196,10 @@ I18N = {
         "warn1": "AVISO: O programador deste cliente não apoia a pirataria.",
         "warn2": "Está legalmente avisado de que vai gostar demasiado desta aplicação.",
         "press_cont": "Prima Enter para continuar",
-        "rec_title": "Modo de segurança VitaFin  -  Servidor Jellyfin",
+        "rec_title": "Modo de segurança JellyXMB  -  Servidor Jellyfin",
         "rec_url": "1.  URL do servidor Jellyfin:   ", "rec_user": "2.  Utilizador:   ",
         "rec_pass": "3.  Palavra-passe:   ", "rec_lang": "4.  Idioma:   ",
-        "rec_test": "5.  Testar ligação e guardar", "rec_go": "6.  Continuar para o VitaFin XMB",
+        "rec_test": "5.  Testar ligação e guardar", "rec_go": "6.  Continuar para o JellyXMB XMB",
         "hint": "Enter: Selecionar   |   Esc: Voltar   |   F5: Atualizar   |   F11: Ecrã inteiro   |   KDE Plasma 1080p",
         "vis_hint": "Visualizador: {}  (Esq/Dir, Esc=Voltar)",
         "toast_ok": "Ligado: {}", "toast_err": "Offline: {}", "toast_no_player": "Nenhum leitor de vídeo encontrado",
@@ -220,11 +220,11 @@ I18N = {
         "srv_rec": "Server einrichten (Abgesicherter Modus)", "srv_rec_sub": "URL, Zugangsdaten & Sprache",
         "srv_rec_ov": "Konfiguriert Serveradresse, Konto und Anzeigesprache.",
         "srv_user": "Aktiver Benutzer",
-        "srv_inst": "VitaFinOS auf SSD / SD installieren (5 Go + Daten)",
+        "srv_inst": "JellyXMBOS auf SSD / SD installieren (5 Go + Daten)",
         "srv_inst_sub": "1 Go EFI + 4 Go OS + Schreibbare Benutzerpartition",
-        "srv_inst_ov": "Installiert VitaFinOS auf SSD, NVMe, SD oder USB mit Benutzerpartition.",
+        "srv_inst_ov": "Installiert JellyXMBOS auf SSD, NVMe, SD oder USB mit Benutzerpartition.",
         "srv_kde": "Zum KDE-Desktop zurückkehren", "srv_kde_sub": "Vollbild zu KDE Plasma verlassen",
-        "srv_kde_ov": "VitaFin jederzeit über das KDE-Desktop-Symbol neu starten.",
+        "srv_kde_ov": "JellyXMB jederzeit über das KDE-Desktop-Symbol neu starten.",
         "set_lang": "Sprache", "set_lang_sub": "Enter drücken um zwischen 7 Sprachen zu wechseln",
         "set_theme": "XMB-Design", "set_theme_sub": "Monatlich automatisch oder feste PS3-Farbe",
         "set_snd": "XMB-Töne", "set_snd_sub": "PS3-Navigationssounds",
@@ -235,10 +235,10 @@ I18N = {
         "warn1": "WARNUNG: Der Entwickler dieses Clients billigt keine Piraterie.",
         "warn2": "Du wirst jedoch gewarnt, dass dir diese App viel zu sehr gefallen wird.",
         "press_cont": "Enter drücken zum Fortfahren",
-        "rec_title": "VitaFin Sicherheitsmodus  -  Jellyfin-Einrichtung",
+        "rec_title": "JellyXMB Sicherheitsmodus  -  Jellyfin-Einrichtung",
         "rec_url": "1.  Jellyfin-Server-URL:   ", "rec_user": "2.  Benutzername:   ",
         "rec_pass": "3.  Passwort:   ", "rec_lang": "4.  Sprache:   ",
-        "rec_test": "5.  Verbindung testen & speichern", "rec_go": "6.  Weiter zu VitaFin XMB",
+        "rec_test": "5.  Verbindung testen & speichern", "rec_go": "6.  Weiter zu JellyXMB XMB",
         "hint": "Enter: Auswählen   |   Esc: Zurück   |   F5: Aktualisieren   |   F11: Vollbild   |   KDE Plasma 1080p",
         "vis_hint": "Visualisierung: {}  (Links/Rechts, Esc=Zurück)",
         "toast_ok": "Verbunden: {}", "toast_err": "Offline: {}", "toast_no_player": "Kein Videoplayer gefunden",
@@ -259,11 +259,11 @@ I18N = {
         "srv_rec": "Configura server (Modalità provvisoria)", "srv_rec_sub": "URL, credenziali e lingua",
         "srv_rec_ov": "Configura l'indirizzo del server, account e lingua.",
         "srv_user": "Utente attivo",
-        "srv_inst": "Installa VitaFinOS su SSD / SD (5 Go + Dati)",
+        "srv_inst": "Installa JellyXMBOS su SSD / SD (5 Go + Dati)",
         "srv_inst_sub": "1 Go EFI + 4 Go OS + Partizione utente",
-        "srv_inst_ov": "Installa VitaFinOS su SSD, NVMe, SD o USB con partizione utente.",
+        "srv_inst_ov": "Installa JellyXMBOS su SSD, NVMe, SD o USB con partizione utente.",
         "srv_kde": "Torna al desktop KDE", "srv_kde_sub": "Esci dallo schermo intero verso KDE Plasma",
-        "srv_kde_ov": "Rilancia VitaFin in qualsiasi momento dall'icona sul desktop.",
+        "srv_kde_ov": "Rilancia JellyXMB in qualsiasi momento dall'icona sul desktop.",
         "set_lang": "Lingua", "set_lang_sub": "Premi Invio per cambiare tra 7 lingue",
         "set_theme": "Tema XMB", "set_theme_sub": "Mensile automatico o colore PS3 fisso",
         "set_snd": "Suoni XMB", "set_snd_sub": "Audio di navigazione PS3",
@@ -274,10 +274,10 @@ I18N = {
         "warn1": "AVVISO: Lo sviluppatore di questo client non approva la pirateria.",
         "warn2": "Sei tuttavia legalmente avvisato che questa app ti piacerà fin troppo.",
         "press_cont": "Premi Invio per continuare",
-        "rec_title": "Modalità provvisoria VitaFin  -  Server Jellyfin",
+        "rec_title": "Modalità provvisoria JellyXMB  -  Server Jellyfin",
         "rec_url": "1.  URL server Jellyfin:   ", "rec_user": "2.  Nome utente:   ",
         "rec_pass": "3.  Password:   ", "rec_lang": "4.  Lingua:   ",
-        "rec_test": "5.  Testa connessione e salva", "rec_go": "6.  Continua a VitaFin XMB",
+        "rec_test": "5.  Testa connessione e salva", "rec_go": "6.  Continua a JellyXMB XMB",
         "hint": "Invio: Seleziona   |   Esc: Indietro   |   F5: Aggiorna   |   F11: Schermo intero   |   KDE Plasma 1080p",
         "vis_hint": "Visualizzatore: {}  (Sin/Des, Esc=Indietro)",
         "toast_ok": "Connesso: {}", "toast_err": "Offline: {}", "toast_no_player": "Nessun lettore video trovato",
@@ -298,11 +298,11 @@ I18N = {
         "srv_rec": "Server instellen (Veilige modus)", "srv_rec_sub": "URL, inloggegevens & taal",
         "srv_rec_ov": "Stel serveradres, account en weergavetaal in.",
         "srv_user": "Actieve gebruiker",
-        "srv_inst": "VitaFinOS op SSD / SD installeren (5 Go + Data)",
+        "srv_inst": "JellyXMBOS op SSD / SD installeren (5 Go + Data)",
         "srv_inst_sub": "1 Go EFI + 4 Go OS + Beschrijfbare gebruikerspartitie",
-        "srv_inst_ov": "Installeert VitaFinOS op SSD, NVMe, SD of USB met gebruikersopslag.",
+        "srv_inst_ov": "Installeert JellyXMBOS op SSD, NVMe, SD of USB met gebruikersopslag.",
         "srv_kde": "Terug naar KDE-bureaublad", "srv_kde_sub": "Volledig scherm verlaten naar KDE Plasma",
-        "srv_kde_ov": "Start VitaFin op elk moment opnieuw via het bureaubladpictogram.",
+        "srv_kde_ov": "Start JellyXMB op elk moment opnieuw via het bureaubladpictogram.",
         "set_lang": "Taal", "set_lang_sub": "Druk op Enter om 7 talen te wisselen",
         "set_theme": "XMB-thema", "set_theme_sub": "Maandelijks automatisch of vaste PS3-kleur",
         "set_snd": "XMB-geluiden", "set_snd_sub": "PS3-navigatiegeluiden",
@@ -313,10 +313,10 @@ I18N = {
         "warn1": "WAARSCHUWING: De ontwikkelaar van deze client keurt piraterij niet goed.",
         "warn2": "Je bent echter gewaarschuwd dat je deze app veel te leuk gaat vinden.",
         "press_cont": "Druk op Enter om door te gaan",
-        "rec_title": "VitaFin Veilige modus  -  Jellyfin-instelling",
+        "rec_title": "JellyXMB Veilige modus  -  Jellyfin-instelling",
         "rec_url": "1.  Jellyfin-server-URL:   ", "rec_user": "2.  Gebruikersnaam:   ",
         "rec_pass": "3.  Wachtwoord:   ", "rec_lang": "4.  Taal:   ",
-        "rec_test": "5.  Verbinding testen & opslaan", "rec_go": "6.  Doorgaan naar VitaFin XMB",
+        "rec_test": "5.  Verbinding testen & opslaan", "rec_go": "6.  Doorgaan naar JellyXMB XMB",
         "hint": "Enter: Selecteren   |   Esc: Terug   |   F5: Vernieuwen   |   F11: Volledig scherm   |   KDE Plasma 1080p",
         "vis_hint": "Visualisatie: {}  (Links/Rechts, Esc=Terug)",
         "toast_ok": "Verbonden: {}", "toast_err": "Offline: {}", "toast_no_player": "Geen videospeler gevonden",
@@ -337,7 +337,7 @@ def load_cfg():
         "password": "",
         "access_token": "",
         "user_id": "",
-        "device_id": "vitafin-kde-1080p",
+        "device_id": "jellyxmb-kde-1080p",
         "language": "en",
         "max_video_bitrate": 12000000,
         "theme_mode": 0,
@@ -388,9 +388,9 @@ def load_surface(rel):
         return None
 
 
-class VitaFinApp(Gtk.Window):
+class JellyXMBApp(Gtk.Window):
     def __init__(self, fullscreen):
-        super().__init__(title="VitaFin 1080p")
+        super().__init__(title="JellyXMB 1080p")
         self.cfg = load_cfg()
         self.fullscreen_mode = fullscreen
         self.set_default_size(1280, 720)
@@ -484,7 +484,7 @@ class VitaFinApp(Gtk.Window):
         return I18N.get(self.cfg.get("language", "en"), I18N["en"])[key]
 
     def ensure_user_dirs(self):
-        base = os.path.expanduser("~/VitaFinData")
+        base = os.path.expanduser("~/JellyXMBData")
         for sub in ("Movies", "TVShows", "Music", "Apps", "Downloads"):
             try:
                 os.makedirs(os.path.join(base, sub), exist_ok=True)
@@ -492,7 +492,7 @@ class VitaFinApp(Gtk.Window):
                 pass
 
     def scan_local_media(self, subdir, exts, media_type):
-        root = os.path.expanduser(os.path.join("~/VitaFinData", subdir))
+        root = os.path.expanduser(os.path.join("~/JellyXMBData", subdir))
         out = []
         if not os.path.isdir(root):
             return out
@@ -571,7 +571,7 @@ class VitaFinApp(Gtk.Window):
     def jf_req(self, path, post=None, method=None):
         base = self.cfg["server_url"].rstrip("/")
         tok = self.cfg.get("access_token", "")
-        auth = f'MediaBrowser Client="VitaFin", Device="VitaFinOS KDE", DeviceId="{self.cfg["device_id"]}", Version="1.0.0"'
+        auth = f'MediaBrowser Client="JellyXMB", Device="JellyXMBOS KDE", DeviceId="{self.cfg["device_id"]}", Version="1.0.0"'
         if tok:
             auth += f', Token="{tok}"'
         hdrs = {"Accept": "application/json", "Authorization": auth, "X-Emby-Authorization": auth}
@@ -754,7 +754,7 @@ class VitaFinApp(Gtk.Window):
                 req = urllib.request.Request(url, headers={"X-Emby-Token": self.cfg["access_token"]})
                 with urllib.request.urlopen(req, timeout=5) as r:
                     raw = r.read()
-                tmp = "/tmp/vitafin_poster.png"
+                tmp = "/tmp/jellyxmb_poster.png"
                 with open(tmp, "wb") as f:
                     f.write(raw)
                 surf = cairo.ImageSurface.create_from_png(tmp)
@@ -932,7 +932,7 @@ class VitaFinApp(Gtk.Window):
             elif idx == 3:
                 play_wav("sounds/snd_category_decide.wav", self.cfg["enable_sounds"])
                 try:
-                    subprocess.Popen(["/usr/local/bin/vitafin-installer"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    subprocess.Popen(["/usr/local/bin/jellyxmb-installer"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 except Exception:
                     pass
             elif idx == 4:
@@ -1108,7 +1108,7 @@ class VitaFinApp(Gtk.Window):
 
             self.draw_bg(cr, 1.0)
             self.draw_img(cr, self.icons.get("jellyfin"), 52, 26, 56, 56, 0.92)
-            self.draw_text(cr, 122, 68, "VitaFin", 44, (0.96, 0.98, 1.0, 0.92))
+            self.draw_text(cr, 122, 68, "JellyXMB", 44, (0.96, 0.98, 1.0, 0.92))
             self.draw_text(cr, 304, 68, self.srv_name if self.connected else self.L("offline"), 32, (0.72, 0.87, 1.0, 0.85))
             self.draw_text(cr, VW - 270, 68, self.clock_str, 34, (0.92, 0.96, 1.0, 0.92))
 
@@ -1295,6 +1295,6 @@ class VitaFinApp(Gtk.Window):
 
 if __name__ == "__main__":
     fs = ("--fullscreen" in sys.argv) or ("-f" in sys.argv)
-    app = VitaFinApp(fs)
+    app = JellyXMBApp(fs)
     app.show_all()
     Gtk.main()

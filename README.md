@@ -1,4 +1,4 @@
-# VitaFin, VitaVPN & `libvitavpn` SDK
+# JellyXMB, VitaVPN & `libvitavpn` SDK
 
 **100% Standalone PlayStation Vita VPN Stack (Tailscale + WireGuard + TLS 1.3 + DERP + Native `Settings → Network → VPN`)**, reusable **`libvitavpn` C SDK (EN/FR/PT/ES)**, and **multi-platform PS3 XMB Jellyfin client**.
 
@@ -31,10 +31,10 @@ VitaVPN brings real, standalone VPN networking directly to the PlayStation Vita 
   - Paste any standard WireGuard `.conf` once via the built-in QR web portal (`http://<vita>:8099`).
 - **Native PS Vita Settings Integration (`*NPXS10015`)**:
   - Adds **Settings → Network → VPN** directly inside Sony's official Settings app (ON/OFF toggle, provider switcher, Tailscale OAuth QR, WireGuard QR, LAN bypass, and Advanced Options subfolder).
-- **Unified `VF-xxxx` Error Codes**: Shared across `VitaVPN`, `vitavpn.suprx`, `VitaFin`, and `libvitavpn` in **EN / FR / PT / ES**.
+- **Unified `VF-xxxx` Error Codes**: Shared across `VitaVPN`, `vitavpn.suprx`, `JellyXMB`, and `libvitavpn` in **EN / FR / PT / ES**.
 
 ### Quick Install on PS Vita
-1. Download **`VitaVPN-Installer.vpk`** (and **`VitaFin-PSVita-720p.vpk`**) from [GitHub Releases](https://github.com/jocks000/VitaFin/releases).
+1. Download **`VitaVPN-Installer.vpk`** (and **`JellyXMB-PSVita-720p.vpk`**) from [GitHub Releases](https://github.com/jocks000/JellyXMB/releases).
 2. Enable **Unsafe Homebrew** in *Settings → HENkaku Settings*, install the `.vpk` in VitaShell, and open **VitaVPN**.
 3. Pick **Tailscale** (scan the official OAuth QR code once) or **ProtonVPN / WireGuard** (paste your `.conf` once via QR).
 4. Press **`START`** to reboot and load `ur0:tai/vitavpn.suprx` + `ur0:tai/vitavpn_settings.suprx`.
@@ -44,7 +44,7 @@ VitaVPN brings real, standalone VPN networking directly to the PlayStation Vita 
 
 ## `libvitavpn` — Reusable C SDK for PS Vita VPN Developers
 
-Want to add **Mullvad, NordLynx, IVPN, Headscale, Shadowsocks, or your own custom VPN** to PS Vita — or make your homebrew VPN-aware? Download **`libvitavpn-sdk-v1.3.0.zip`** from [Releases](https://github.com/jocks000/VitaFin/releases) or link via CMake:
+Want to add **Mullvad, NordLynx, IVPN, Headscale, Shadowsocks, or your own custom VPN** to PS Vita — or make your homebrew VPN-aware? Download **`libvitavpn-sdk-v1.3.0.zip`** from [Releases](https://github.com/jocks000/JellyXMB/releases) or link via CMake:
 
 ```cmake
 add_subdirectory(platforms/vitavpn/sdk)
@@ -63,18 +63,18 @@ See **[docs/LIBVITAVPN_DEVELOPER_GUIDE.md](docs/LIBVITAVPN_DEVELOPER_GUIDE.md)**
 
 ---
 
-## VitaFin — Multi-Platform PS3 XMB Jellyfin Client
+## JellyXMB — Multi-Platform PS3 XMB Jellyfin Client
 
 | Platform | Stack | Location |
 | :--- | :--- | :--- |
 | **PlayStation Vita** | Native C / VitaSDK (`720p`, blocking `SceNet` HTTP/1.1 + `libcurl` HTTPS, `stb_image`, `sceAvPlayer` + `vita2d`, 7 languages, VitaVPN-ready) | [src/](src/), [CMakeLists.txt](CMakeLists.txt), [build.ps1](build.ps1) |
 | **VitaVPN & `libvitavpn` SDK** | Pure-C WireGuard + Tailscale (`ts2021` + TLS 1.3 + DERP) + Settings plugin + modular SDK | [platforms/vitavpn/](platforms/vitavpn/) |
 | **Windows Native PC** | Native C / SDL2 / Cairo / mpv (`1080p`, 7 languages) | [platforms/pc-linux/](platforms/pc-linux/) |
-| **Linux Bootable ISO** | Debian 13 + KDE Plasma 6 live/installable `1080p` ISO (auto-fullscreen VitaFin + disk installer) | [platforms/pc-linux/linux-iso/](platforms/pc-linux/linux-iso/) |
+| **Linux Bootable ISO** | Debian 13 + KDE Plasma 6 live/installable `1080p` ISO (auto-fullscreen JellyXMB + disk installer) | [platforms/pc-linux/linux-iso/](platforms/pc-linux/linux-iso/) |
 | **Android TV** | Kotlin / Media3 ExoPlayer (`1080p`, Leanback D-pad XMB, 7 languages) | [platforms/android-tv/](platforms/android-tv/) |
 | **PlayStation 3** | Native C / PSL1GHT / RSX (`1080p`, 3D UV-mapped Gaia visualizer) | [platforms/ps3/](platforms/ps3/) |
 
-### VitaFin Highlights
+### JellyXMB Highlights
 - **Authentic PS3 XMB UI**: Animated waves, particles, 15 monthly/classic themes, PS3 Coldboot & Safe Mode setup, native OS keyboard (`sceImeDialog`), live clock & battery indicator.
 - **Official PS3 Visualizers**: Real *Gaia* (Earth + clouds + specular), *Canyon*, and *XMB Lines* textures driven by live audio spectrum.
 - **Jellyfin Playback Engine**: Direct Play + adaptive 720p/1080p HLS transcoding via `/Items/{id}/PlaybackInfo`, 7 languages (`en`, `fr`, `es`, `pt`, `de`, `it`, `nl`).
@@ -104,7 +104,7 @@ cmake -G Ninja -S platforms/vitavpn/sdk -B platforms/vitavpn/sdk/build-host -DVV
 cmake --build platforms/vitavpn/sdk/build-host
 ```
 
-### VitaFin PS Vita (`VitaFin.vpk`)
+### JellyXMB PS Vita (`JellyXMB.vpk`)
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```

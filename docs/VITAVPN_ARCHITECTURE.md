@@ -14,7 +14,7 @@ VitaVPN consists of three tiny components working together:
 
 ```mermaid
 flowchart TD
-    App["Any PS Vita App / Homebrew (e.g. VitaFin)"] -->|"sceNetSocket / Connect / Send / Recv"| Plugin["vitavpn.suprx (*ALL, 33 KB -nostdlib)"]
+    App["Any PS Vita App / Homebrew (e.g. JellyXMB)"] -->|"sceNetSocket / Connect / Send / Recv"| Plugin["vitavpn.suprx (*ALL, 33 KB -nostdlib)"]
     Settings["Official PS Vita Settings (*NPXS10015)"] -->|"Settings -> Network -> VPN"| SetPlug["vitavpn_settings.suprx (13 KB)"]
     SetPlug <-->|"ux0:data/VitaVPN/config.ini"| Plugin
     Installer["VitaVPN-Installer.vpk (VVPN00001)"] -->|"Noise_IK + HTTP/2 (port 80)"| TSControl["controlplane.tailscale.com"]

@@ -48,7 +48,7 @@ def list_target_disks():
 
 class InstallerWindow(Gtk.Window):
     def __init__(self):
-        super().__init__(title="VitaFinOS Installer (5 Go)")
+        super().__init__(title="JellyXMBOS Installer (5 Go)")
         self.set_default_size(680, 420)
         self.set_position(Gtk.WindowPosition.CENTER)
         self.set_border_width(22)
@@ -69,16 +69,16 @@ class InstallerWindow(Gtk.Window):
         self.add(vbox)
 
         title = Gtk.Label()
-        title.set_markup("<span size='x-large' weight='bold'>VitaFinOS 1080p  —  SSD / SD / USB Installer</span>")
+        title.set_markup("<span size='x-large' weight='bold'>JellyXMBOS 1080p  —  SSD / SD / USB Installer</span>")
         title.set_xalign(0)
         vbox.pack_start(title, False, False, 0)
 
         info = Gtk.Label(
-            label="Installs VitaFinOS (KDE Plasma + VitaFin 1080p fullscreen) with 3 GPT partitions:\n"
+            label="Installs JellyXMBOS (KDE Plasma + JellyXMB 1080p fullscreen) with 3 GPT partitions:\n"
                   "  • Partition 1 : 1 Go EFI System (FAT32, UEFI GRUB + Kernel)\n"
-                  "  • Partition 2 : 4 Go VitaFinOS System (ext4 immutable OS — 5 Go OS total)\n"
+                  "  • Partition 2 : 4 Go JellyXMBOS System (ext4 immutable OS — 5 Go OS total)\n"
                   "  • Partition 3 : All remaining space — User Data & Persistence (ext4)\n"
-                  "    Stores installed apps, settings, and ~/VitaFinData (Movies, TVShows, Music, Apps)."
+                  "    Stores installed apps, settings, and ~/JellyXMBData (Movies, TVShows, Music, Apps)."
         )
         info.set_xalign(0)
         vbox.pack_start(info, False, False, 0)
@@ -102,7 +102,7 @@ class InstallerWindow(Gtk.Window):
         vbox.pack_start(self.status_lbl, True, True, 0)
 
         btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        self.btn_install = Gtk.Button(label="Install VitaFinOS (5 Go)")
+        self.btn_install = Gtk.Button(label="Install JellyXMBOS (5 Go)")
         self.btn_install.connect("clicked", self.on_install_clicked)
         btn_close = Gtk.Button(label="Close")
         btn_close.connect("clicked", lambda *_: Gtk.main_quit())
@@ -136,11 +136,11 @@ class InstallerWindow(Gtk.Window):
             flags=0,
             message_type=Gtk.MessageType.WARNING,
             buttons=Gtk.ButtonsType.YES_NO,
-            text=f"Erase and install VitaFinOS (5 Go) on {dev}?",
+            text=f"Erase and install JellyXMBOS (5 Go) on {dev}?",
         )
         dlg.format_secondary_text(
             f"Target: {label}\n\nALL EXISTING DATA on {dev} will be erased to create:\n"
-            "• 1 Go EFI (FAT32)\n• 4 Go VitaFinOS System (ext4)\n• Remaining space: User Data & Persistence (ext4)"
+            "• 1 Go EFI (FAT32)\n• 4 Go JellyXMBOS System (ext4)\n• Remaining space: User Data & Persistence (ext4)"
         )
         resp = dlg.run()
         dlg.destroy()
@@ -153,11 +153,11 @@ class InstallerWindow(Gtk.Window):
         threading.Thread(target=self.run_install, args=(dev,), daemon=True).start()
 
     def run_install(self, dev):
-        cmd = ["sudo", "-n", "/usr/local/sbin/vitafin-install-disk", dev]
+        cmd = ["sudo", "-n", "/usr/local/sbin/jellyxmb-install-disk", dev]
         if os.geteuid() == 0:
-            cmd = ["/usr/local/sbin/vitafin-install-disk", dev]
+            cmd = ["/usr/local/sbin/jellyxmb-install-disk", dev]
         elif subprocess.call(["sudo", "-n", "true"], stderr=subprocess.DEVNULL) != 0:
-            cmd = ["pkexec", "/usr/local/sbin/vitafin-install-disk", dev]
+            cmd = ["pkexec", "/usr/local/sbin/jellyxmb-install-disk", dev]
 
         try:
             proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)

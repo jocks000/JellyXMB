@@ -132,7 +132,7 @@ static bool run_os_keyboard(const char *title_utf8, char *buf, size_t buf_sz, bo
     return ok;
 }
 
-void boot_run_sequence(const VitaFinAssets *assets) {
+void boot_run_sequence(const JellyXMBAssets *assets) {
     SceCtrlData pad, old_pad;
     memset(&old_pad, 0, sizeof(old_pad));
 
@@ -143,7 +143,7 @@ void boot_run_sequence(const VitaFinAssets *assets) {
     vita2d_font *fnt = assets->font_regular ? assets->font_regular : assets->font_light;
     const float icon_sz = 58.0f;
     const unsigned int font_sz = 46;
-    const int txt_w = fnt ? vita2d_font_text_width(fnt, font_sz, "VitaFin") : 170;
+    const int txt_w = fnt ? vita2d_font_text_width(fnt, font_sz, "JellyXMB") : 170;
     const float lx = ((float)SCREEN_W - (icon_sz + icon_sz * 0.24f + (float)txt_w)) * 0.5f;
 
     while (t < splash_dur) {
@@ -191,7 +191,7 @@ void boot_run_sequence(const VitaFinAssets *assets) {
         uint8_t line_a = (uint8_t)(a * 95.0f);
         vita2d_draw_rectangle(140, 174, SCREEN_W - 280, 1, RGBA8(220, 232, 255, line_a));
         vita2d_draw_rectangle(140, 368, SCREEN_W - 280, 1, RGBA8(220, 232, 255, line_a));
-        bg_draw_brand_logo(assets, (SCREEN_W - 140) * 0.5f, 118, 28.0f, 24, a * 0.85f);
+        bg_draw_brand_logo(assets, (SCREEN_W - 168) * 0.5f, 118, 28.0f, 24, a * 0.85f);
 
         if (fnt) {
             bg_draw_wrapped_text(fnt, 150, 224, SCREEN_W - 300, 32, 5, RGBA8(240, 244, 252, (uint8_t)(a * 240.0f)), 20, kBootWarningText, true);
@@ -210,7 +210,7 @@ void boot_run_sequence(const VitaFinAssets *assets) {
     audio_release_coldboot();
 }
 
-void boot_run_gameboot(const VitaFinAssets *assets, const char *title, bool direct_play) {
+void boot_run_gameboot(const JellyXMBAssets *assets, const char *title, bool direct_play) {
     SceCtrlData pad, old_pad;
     sceCtrlPeekBufferPositive(0, &old_pad, 1);
 
@@ -348,7 +348,7 @@ void boot_run_gameboot(const VitaFinAssets *assets, const char *title, bool dire
     }
 }
 
-bool boot_run_recovery_setup(VitaFinConfig *cfg, const VitaFinAssets *assets, JellyfinStatus *status, bool is_first_boot) {
+bool boot_run_recovery_setup(JellyXMBConfig *cfg, const JellyXMBAssets *assets, JellyfinStatus *status, bool is_first_boot) {
     const int kMenuCount = 6;
     int selected = 0;
     char feedback[256] = "";
@@ -371,8 +371,8 @@ bool boot_run_recovery_setup(VitaFinConfig *cfg, const VitaFinAssets *assets, Je
         } else if (selected == 3 && (pressed & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT))) {
             int cur = (int)i18n_get_lang();
             cur = (pressed & SCE_CTRL_RIGHT) ? ((cur + 1) % LANG_COUNT) : ((cur + LANG_COUNT - 1) % LANG_COUNT);
-            i18n_set_lang((VitaFinLang)cur);
-            snprintf(cfg->language, sizeof(cfg->language), "%s", i18n_lang_to_code((VitaFinLang)cur));
+            i18n_set_lang((JellyXMBLang)cur);
+            snprintf(cfg->language, sizeof(cfg->language), "%s", i18n_lang_to_code((JellyXMBLang)cur));
             config_save(cfg);
             audio_play(XMB_SND_CURSOR);
         } else if (!is_first_boot && (pressed & SCE_CTRL_CIRCLE)) {
@@ -399,7 +399,7 @@ bool boot_run_recovery_setup(VitaFinConfig *cfg, const VitaFinAssets *assets, Je
                 }
                 sceCtrlPeekBufferPositive(0, &old_pad, 1);
             } else if (selected == 3) {
-                VitaFinLang next = (VitaFinLang)(((int)i18n_get_lang() + 1) % LANG_COUNT);
+                JellyXMBLang next = (JellyXMBLang)(((int)i18n_get_lang() + 1) % LANG_COUNT);
                 i18n_set_lang(next);
                 snprintf(cfg->language, sizeof(cfg->language), "%s", i18n_lang_to_code(next));
                 config_save(cfg);

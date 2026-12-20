@@ -35,11 +35,11 @@ swapoff -a 2>/dev/null || true
 echo "PROGRESS:12:Creating GPT table (1 Go EFI + 4 Go OS + User Data partition)..."
 wipefs -a "$DEV" >/dev/null 2>&1 || true
 parted -s "$DEV" mklabel gpt
-parted -s -a optimal "$DEV" mkpart VITAFIN_EFI fat32 1MiB 1025MiB
+parted -s -a optimal "$DEV" mkpart JELLYXMB_EFI fat32 1MiB 1025MiB
 parted -s "$DEV" set 1 esp on
 parted -s "$DEV" set 1 boot on
-parted -s -a optimal "$DEV" mkpart VITAFIN_OS ext4 1025MiB 5121MiB
-parted -s -a optimal "$DEV" mkpart VITAFIN_USER ext4 5121MiB 100%
+parted -s -a optimal "$DEV" mkpart JELLYXMB_OS ext4 1025MiB 5121MiB
+parted -s -a optimal "$DEV" mkpart JELLYXMB_USER ext4 5121MiB 100%
 partprobe "$DEV" 2>/dev/null || true
 udevadm settle 2>/dev/null || sleep 2
 
@@ -66,14 +66,14 @@ if [ ! -b "$P1" ] || [ ! -b "$P2" ] || [ ! -b "$P3" ]; then
 fi
 
 echo "PROGRESS:22:Formatting 1 Go EFI (FAT32), 4 Go OS (ext4), and User Data (ext4 persistence)..."
-mkfs.vfat -F 32 -n VITAFIN_EFI "$P1" >/dev/null
-mkfs.ext4 -F -m 0 -L VITAFIN_OS "$P2" >/dev/null
+mkfs.vfat -F 32 -n JELLYXMB_EFI "$P1" >/dev/null
+mkfs.ext4 -F -m 0 -L JELLYXMB_OS "$P2" >/dev/null
 mkfs.ext4 -F -m 0 -L persistence "$P3" >/dev/null
 
-MNT_EFI="/tmp/vitafin_inst_efi"
-MNT_OS="/tmp/vitafin_inst_os"
-MNT_USR="/tmp/vitafin_inst_usr"
-MNT_IMG="/tmp/vitafin_inst_efiimg"
+MNT_EFI="/tmp/jellyxmb_inst_efi"
+MNT_OS="/tmp/jellyxmb_inst_os"
+MNT_USR="/tmp/jellyxmb_inst_usr"
+MNT_IMG="/tmp/jellyxmb_inst_efiimg"
 mkdir -p "$MNT_EFI" "$MNT_OS" "$MNT_USR" "$MNT_IMG"
 
 cleanup() {
@@ -124,14 +124,14 @@ cat > "$MNT_EFI/boot/grub/grub.cfg" << 'EOF'
 set timeout=3
 set default=0
 
-menuentry "VitaFinOS 1080p (KDE Plasma + VitaFin + Persistent User Data)" {
-    search --no-floppy --label --set=root VITAFIN_EFI
+menuentry "JellyXMBOS 1080p (KDE Plasma + JellyXMB + Persistent User Data)" {
+    search --no-floppy --label --set=root JELLYXMB_EFI
     linux /live/vmlinuz boot=live components persistence quiet splash
     initrd /live/initrd.img
 }
 
-menuentry "VitaFinOS 1080p (Safe Graphics)" {
-    search --no-floppy --label --set=root VITAFIN_EFI
+menuentry "JellyXMBOS 1080p (Safe Graphics)" {
+    search --no-floppy --label --set=root JELLYXMB_EFI
     linux /live/vmlinuz boot=live components persistence nomodeset
     initrd /live/initrd.img
 }
@@ -139,19 +139,19 @@ EOF
 cp "$MNT_EFI/boot/grub/grub.cfg" "$MNT_EFI/EFI/BOOT/grub.cfg"
 cp "$MNT_EFI/boot/grub/grub.cfg" "$MNT_EFI/EFI/debian/grub.cfg"
 
-echo "PROGRESS:50:Copying VitaFinOS system image to 4 Go partition..."
+echo "PROGRESS:50:Copying JellyXMBOS system image to 4 Go partition..."
 mkdir -p "$MNT_OS/live"
 cp "$SRC/live/filesystem.squashfs" "$MNT_OS/live/filesystem.squashfs"
 
-echo "PROGRESS:88:Copying VitaFin 1080p KDE overlay..."
-if [ -f "$SRC/live/99-vitafin.squashfs" ]; then
-    cp "$SRC/live/99-vitafin.squashfs" "$MNT_OS/live/99-vitafin.squashfs"
+echo "PROGRESS:88:Copying JellyXMB 1080p KDE overlay..."
+if [ -f "$SRC/live/99-jellyxmb.squashfs" ]; then
+    cp "$SRC/live/99-jellyxmb.squashfs" "$MNT_OS/live/99-jellyxmb.squashfs"
 fi
 
 echo "PROGRESS:94:Flushing buffers and registering UEFI boot entry..."
 sync
 if command -v efibootmgr >/dev/null 2>&1 && [ -d /sys/firmware/efi ]; then
-    efibootmgr -c -d "$DEV" -p 1 -L "VitaFinOS 1080p" -l '\EFI\BOOT\BOOTX64.EFI' >/dev/null 2>&1 || true
+    efibootmgr -c -d "$DEV" -p 1 -L "JellyXMBOS 1080p" -l '\EFI\BOOT\BOOTX64.EFI' >/dev/null 2>&1 || true
 fi
 
 echo "PROGRESS:100:Done! Installed on $DEV (1 Go EFI + 4 Go OS + User Data partition)."

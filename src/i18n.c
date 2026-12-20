@@ -5,7 +5,7 @@
 #include <string.h>
 #include <strings.h>
 
-static VitaFinLang g_lang = LANG_EN;
+static JellyXMBLang g_lang = LANG_EN;
 
 static const char *kLangCodes[LANG_COUNT] = {
     [LANG_FR] = "fr",
@@ -67,8 +67,8 @@ static const char *kStrings[LANG_COUNT][STR_COUNT] = {
         [STR_SRV_USER_FMT]        = "Utilisateur actif : %.120s",
         [STR_SRV_TOKEN_OK]        = "Token X-Emby-Token enregistre",
         [STR_SRV_TOKEN_NONE]      = "Non authentifie",
-        [STR_SRV_CONFIG_OV]       = "Configuration enregistree dans ux0:data/VitaFin/config.json.",
-        [STR_SRV_QUIT]            = "Quitter VitaFin",
+        [STR_SRV_CONFIG_OV]       = "Configuration enregistree dans ux0:data/JellyXMB/config.json.",
+        [STR_SRV_QUIT]            = "Quitter JellyXMB",
         [STR_SRV_QUIT_SUB]        = "Retour au LiveArea",
 
         [STR_SET_LANG_FMT]        = "Langue : %s",
@@ -149,8 +149,8 @@ static const char *kStrings[LANG_COUNT][STR_COUNT] = {
         [STR_SRV_USER_FMT]        = "Active user: %.120s",
         [STR_SRV_TOKEN_OK]        = "X-Emby-Token saved",
         [STR_SRV_TOKEN_NONE]      = "Not signed in",
-        [STR_SRV_CONFIG_OV]       = "Settings are saved in ux0:data/VitaFin/config.json.",
-        [STR_SRV_QUIT]            = "Quit VitaFin",
+        [STR_SRV_CONFIG_OV]       = "Settings are saved in ux0:data/JellyXMB/config.json.",
+        [STR_SRV_QUIT]            = "Quit JellyXMB",
         [STR_SRV_QUIT_SUB]        = "Return to LiveArea",
 
         [STR_SET_LANG_FMT]        = "Language: %s",
@@ -231,8 +231,8 @@ static const char *kStrings[LANG_COUNT][STR_COUNT] = {
         [STR_SRV_USER_FMT]        = "Usuario activo: %.120s",
         [STR_SRV_TOKEN_OK]        = "Token X-Emby-Token guardado",
         [STR_SRV_TOKEN_NONE]      = "No autenticado",
-        [STR_SRV_CONFIG_OV]       = "Ajustes guardados en ux0:data/VitaFin/config.json.",
-        [STR_SRV_QUIT]            = "Salir de VitaFin",
+        [STR_SRV_CONFIG_OV]       = "Ajustes guardados en ux0:data/JellyXMB/config.json.",
+        [STR_SRV_QUIT]            = "Salir de JellyXMB",
         [STR_SRV_QUIT_SUB]        = "Volver a LiveArea",
 
         [STR_SET_LANG_FMT]        = "Idioma: %s",
@@ -313,8 +313,8 @@ static const char *kStrings[LANG_COUNT][STR_COUNT] = {
         [STR_SRV_USER_FMT]        = "Utilizador ativo: %.120s",
         [STR_SRV_TOKEN_OK]        = "Token X-Emby-Token guardado",
         [STR_SRV_TOKEN_NONE]      = "Nao autenticado",
-        [STR_SRV_CONFIG_OV]       = "Definicoes guardadas em ux0:data/VitaFin/config.json.",
-        [STR_SRV_QUIT]            = "Sair do VitaFin",
+        [STR_SRV_CONFIG_OV]       = "Definicoes guardadas em ux0:data/JellyXMB/config.json.",
+        [STR_SRV_QUIT]            = "Sair do JellyXMB",
         [STR_SRV_QUIT_SUB]        = "Voltar ao LiveArea",
 
         [STR_SET_LANG_FMT]        = "Idioma: %s",
@@ -395,8 +395,8 @@ static const char *kStrings[LANG_COUNT][STR_COUNT] = {
         [STR_SRV_USER_FMT]        = "Aktiver Benutzer: %.120s",
         [STR_SRV_TOKEN_OK]        = "X-Emby-Token gespeichert",
         [STR_SRV_TOKEN_NONE]      = "Nicht angemeldet",
-        [STR_SRV_CONFIG_OV]       = "Konfiguration gespeichert in ux0:data/VitaFin/config.json.",
-        [STR_SRV_QUIT]            = "VitaFin beenden",
+        [STR_SRV_CONFIG_OV]       = "Konfiguration gespeichert in ux0:data/JellyXMB/config.json.",
+        [STR_SRV_QUIT]            = "JellyXMB beenden",
         [STR_SRV_QUIT_SUB]        = "Zurueck zur LiveArea",
 
         [STR_SET_LANG_FMT]        = "Sprache: %s",
@@ -477,8 +477,8 @@ static const char *kStrings[LANG_COUNT][STR_COUNT] = {
         [STR_SRV_USER_FMT]        = "Utente attivo: %.120s",
         [STR_SRV_TOKEN_OK]        = "Token X-Emby-Token salvato",
         [STR_SRV_TOKEN_NONE]      = "Non autenticato",
-        [STR_SRV_CONFIG_OV]       = "Impostazioni salvate in ux0:data/VitaFin/config.json.",
-        [STR_SRV_QUIT]            = "Esci da VitaFin",
+        [STR_SRV_CONFIG_OV]       = "Impostazioni salvate in ux0:data/JellyXMB/config.json.",
+        [STR_SRV_QUIT]            = "Esci da JellyXMB",
         [STR_SRV_QUIT_SUB]        = "Torna a LiveArea",
 
         [STR_SET_LANG_FMT]        = "Lingua: %s",
@@ -559,8 +559,8 @@ static const char *kStrings[LANG_COUNT][STR_COUNT] = {
         [STR_SRV_USER_FMT]        = "Actieve gebruiker: %.120s",
         [STR_SRV_TOKEN_OK]        = "X-Emby-Token opgeslagen",
         [STR_SRV_TOKEN_NONE]      = "Niet aangemeld",
-        [STR_SRV_CONFIG_OV]       = "Instellingen opgeslagen in ux0:data/VitaFin/config.json.",
-        [STR_SRV_QUIT]            = "VitaFin afsluiten",
+        [STR_SRV_CONFIG_OV]       = "Instellingen opgeslagen in ux0:data/JellyXMB/config.json.",
+        [STR_SRV_QUIT]            = "JellyXMB afsluiten",
         [STR_SRV_QUIT_SUB]        = "Terug naar LiveArea",
 
         [STR_SET_LANG_FMT]        = "Taal: %s",
@@ -603,7 +603,7 @@ static const char *kStrings[LANG_COUNT][STR_COUNT] = {
     },
 };
 
-VitaFinLang i18n_detect_system_lang(void) {
+JellyXMBLang i18n_detect_system_lang(void) {
     int sys_lang = SCE_SYSTEM_PARAM_LANG_ENGLISH_US;
     if (sceAppUtilSystemParamGetInt(SCE_SYSTEM_PARAM_ID_LANG, &sys_lang) < 0) {
         return LANG_EN;
@@ -622,7 +622,7 @@ VitaFinLang i18n_detect_system_lang(void) {
     }
 }
 
-VitaFinLang i18n_lang_from_code(const char *code) {
+JellyXMBLang i18n_lang_from_code(const char *code) {
     if (!code || !code[0]) {
         return LANG_EN;
     }
@@ -630,26 +630,26 @@ VitaFinLang i18n_lang_from_code(const char *code) {
         return i18n_detect_system_lang();
     }
     for (int i = 0; i < LANG_COUNT; i++) {
-        if (strcasecmp(code, kLangCodes[i]) == 0) return (VitaFinLang)i;
+        if (strcasecmp(code, kLangCodes[i]) == 0) return (JellyXMBLang)i;
     }
     return LANG_EN;
 }
 
-const char *i18n_lang_to_code(VitaFinLang lang) {
+const char *i18n_lang_to_code(JellyXMBLang lang) {
     if ((unsigned)lang >= LANG_COUNT) return "en";
     return kLangCodes[lang];
 }
 
-const char *i18n_lang_display_name(VitaFinLang lang) {
+const char *i18n_lang_display_name(JellyXMBLang lang) {
     if ((unsigned)lang >= LANG_COUNT) return "English";
     return kLangNames[lang];
 }
 
-void i18n_set_lang(VitaFinLang lang) {
+void i18n_set_lang(JellyXMBLang lang) {
     if ((unsigned)lang < LANG_COUNT) g_lang = lang;
 }
 
-VitaFinLang i18n_get_lang(void) {
+JellyXMBLang i18n_get_lang(void) {
     return g_lang;
 }
 

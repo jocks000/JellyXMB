@@ -296,7 +296,7 @@ static void init_paths(void) {
     const char *ap = getenv("APPDATA");
     if (ap) {
         char dir[320];
-        snprintf(dir, sizeof(dir), "%.*s\\VitaFin", 290, ap);
+        snprintf(dir, sizeof(dir), "%.*s\\JellyXMB", 290, ap);
         MKDIR(dir);
         snprintf(g_cfg_path, sizeof(g_cfg_path), "%.*s\\config.json", 360, dir);
     }
@@ -306,7 +306,7 @@ static void init_paths(void) {
         char d1[300], d2[340];
         snprintf(d1, sizeof(d1), "%.*s/.config", 280, home);
         MKDIR(d1);
-        snprintf(d2, sizeof(d2), "%.*s/vitafin", 320, d1);
+        snprintf(d2, sizeof(d2), "%.*s/jellyxmb", 320, d1);
         MKDIR(d2);
         snprintf(g_cfg_path, sizeof(g_cfg_path), "%.*s/config.json", 360, d2);
     }
@@ -325,7 +325,7 @@ static void init_paths(void) {
 static void cfg_defaults(void) {
     memset(&g_cfg, 0, sizeof(g_cfg));
     snprintf(g_cfg.server_url, sizeof(g_cfg.server_url), "http://192.168.1.100:8096");
-    snprintf(g_cfg.device_id, sizeof(g_cfg.device_id), "vitafin-pc-1080p");
+    snprintf(g_cfg.device_id, sizeof(g_cfg.device_id), "jellyxmb-pc-1080p");
     snprintf(g_cfg.language, sizeof(g_cfg.language), "en");
     g_cfg.max_video_bitrate = 12000000;
     g_cfg.theme_mode = 0;
@@ -417,9 +417,9 @@ static long jf_http_ex(const char *method, const char *path, const char *post_bo
 
     char auth[320];
     if (g_cfg.access_token[0])
-        snprintf(auth, sizeof(auth), "Authorization: MediaBrowser Client=\"VitaFin\", Device=\"VitaFin PC\", DeviceId=\"%s\", Version=\"1.0.0\", Token=\"%s\"", g_cfg.device_id, g_cfg.access_token);
+        snprintf(auth, sizeof(auth), "Authorization: MediaBrowser Client=\"JellyXMB\", Device=\"JellyXMB PC\", DeviceId=\"%s\", Version=\"1.0.0\", Token=\"%s\"", g_cfg.device_id, g_cfg.access_token);
     else
-        snprintf(auth, sizeof(auth), "Authorization: MediaBrowser Client=\"VitaFin\", Device=\"VitaFin PC\", DeviceId=\"%s\", Version=\"1.0.0\"", g_cfg.device_id);
+        snprintf(auth, sizeof(auth), "Authorization: MediaBrowser Client=\"JellyXMB\", Device=\"JellyXMB PC\", DeviceId=\"%s\", Version=\"1.0.0\"", g_cfg.device_id);
 
     struct curl_slist *h = NULL;
     h = curl_slist_append(h, auth);
@@ -1229,7 +1229,7 @@ int main(int argc, char **argv) {
 
     Uint32 wflags = SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE;
     if (fullscreen) wflags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
-    g_win = SDL_CreateWindow("VitaFin 1080p", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 1280, 720, wflags);
+    g_win = SDL_CreateWindow("JellyXMB 1080p", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 1280, 720, wflags);
     g_ren = SDL_CreateRenderer(g_win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
     if (!g_ren) g_ren = SDL_CreateRenderer(g_win, -1, SDL_RENDERER_SOFTWARE);
     SDL_RenderSetLogicalSize(g_ren, LOGICAL_W, LOGICAL_H);
@@ -1421,7 +1421,7 @@ int main(int argc, char **argv) {
                 SDL_RenderCopy(g_ren, g_icons[ICO_JELLYFIN], NULL, &r);
                 SDL_SetTextureAlphaMod(g_icons[ICO_JELLYFIN], 255);
             }
-            draw_text_cached(g_fnt_reg[5], LOGICAL_W / 2 - 102, LOGICAL_H / 2 - 48 + (int)((1.0f - lin) * 14.0f), (SDL_Color){ 245, 250, 255, a }, "VitaFin", false);
+            draw_text_cached(g_fnt_reg[5], LOGICAL_W / 2 - 102, LOGICAL_H / 2 - 48 + (int)((1.0f - lin) * 14.0f), (SDL_Color){ 245, 250, 255, a }, "JellyXMB", false);
         } else if (g_screen == SCR_WARNING) {
             if (g_phase_t >= 4.8f) enter_after_warning();
             float a = clamp01(g_phase_t / 0.65f) * clamp01((4.8f - g_phase_t) / 0.65f);
@@ -1432,7 +1432,7 @@ int main(int argc, char **argv) {
             SDL_SetRenderDrawColor(g_ren, 220, 232, 255, (Uint8)(a * 95.0f));
             SDL_Rect l1 = { 280, 345, LOGICAL_W - 560, 2 }, l2 = { 280, 725, LOGICAL_W - 560, 2 };
             SDL_RenderFillRect(g_ren, &l1); SDL_RenderFillRect(g_ren, &l2);
-            draw_text_cached(g_fnt_reg[4], LOGICAL_W / 2, 240, (SDL_Color){ 245, 250, 255, (Uint8)(a * 225.0f) }, "VitaFin", true);
+            draw_text_cached(g_fnt_reg[4], LOGICAL_W / 2, 240, (SDL_Color){ 245, 250, 255, (Uint8)(a * 225.0f) }, "JellyXMB", true);
             draw_text_cached(g_fnt_reg[2], LOGICAL_W / 2, 465, (SDL_Color){ 240, 244, 252, (Uint8)(a * 240.0f) }, "WARNING: The developer of this client does not condone piracy.", true);
             draw_text_cached(g_fnt_reg[2], LOGICAL_W / 2, 525, (SDL_Color){ 240, 244, 252, (Uint8)(a * 240.0f) }, "However, you are legally warned that you are about to enjoy this app way too much.", true);
             draw_text_cached(g_fnt_light[2], LOGICAL_W / 2, 835, (SDL_Color){ 205, 220, 245, (Uint8)(a * 210.0f) }, L(S_PRESS_CONT), true);
@@ -1473,7 +1473,7 @@ int main(int argc, char **argv) {
 
             draw_ps3_bg(dt, 1.0f);
             if (g_icons[ICO_JELLYFIN]) { SDL_Rect r = { 52, 26, 56, 56 }; SDL_RenderCopy(g_ren, g_icons[ICO_JELLYFIN], NULL, &r); }
-            draw_text_cached(g_fnt_reg[4], 122, 28, (SDL_Color){ 245, 250, 255, 232 }, "VitaFin", false);
+            draw_text_cached(g_fnt_reg[4], 122, 28, (SDL_Color){ 245, 250, 255, 232 }, "JellyXMB", false);
             draw_text_cached(g_fnt_reg[1], 304, 38, (SDL_Color){ 185, 222, 255, 215 }, g_connected ? g_srv_name : L(S_OFFLINE), false);
             draw_text_cached(g_fnt_reg[2], LOGICAL_W - 280, 36, (SDL_Color){ 235, 244, 255, 232 }, g_clock_str, false);
 

@@ -12,7 +12,7 @@
 ## 1. Installation
 
 ### Option A : Archive précompilée (Recommandé)
-Télécharge **`libvitavpn-sdk-v1.3.0.zip`** dans les [GitHub Releases](https://github.com/jocks000/VitaFin/releases) et extrais-le dans ton projet VitaSDK :
+Télécharge **`libvitavpn-sdk-v1.3.0.zip`** dans les [GitHub Releases](https://github.com/jocks000/JellyXMB/releases) et extrais-le dans ton projet VitaSDK :
 
 ```cmake
 target_include_directories(mon_app PRIVATE third_party/libvitavpn/include)

@@ -1,11 +1,11 @@
-#ifndef VITAFIN_CONFIG_H
-#define VITAFIN_CONFIG_H
+#ifndef JELLYXMB_CONFIG_H
+#define JELLYXMB_CONFIG_H
 
 #include <stdbool.h>
 #include <stdint.h>
 
-#define VITAFIN_DATA_DIR    "ux0:data/VitaFin"
-#define VITAFIN_CONFIG_PATH "ux0:data/VitaFin/config.json"
+#define JELLYXMB_DATA_DIR    "ux0:data/JellyXMB"
+#define JELLYXMB_CONFIG_PATH "ux0:data/JellyXMB/config.json"
 
 typedef struct {
     char server_url[192];
@@ -20,10 +20,10 @@ typedef struct {
     bool prefer_direct_play;
     bool enable_xmb_sounds;
     bool first_boot_done;
-} VitaFinConfig;
+} JellyXMBConfig;
 
-void config_set_defaults(VitaFinConfig *cfg);
-bool config_load(VitaFinConfig *cfg);
-bool config_save(const VitaFinConfig *cfg);
+void config_set_defaults(JellyXMBConfig *cfg);
+bool config_load(JellyXMBConfig *cfg);
+bool config_save(const JellyXMBConfig *cfg);
 
 #endif

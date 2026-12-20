@@ -1,4 +1,4 @@
-package com.vitafin.tv
+package com.jellyxmb.tv
 
 object I18n {
     val languages = listOf(
@@ -65,11 +65,11 @@ object I18n {
     fun hintSelect() = t("Select", "Sélectionner", "Seleccionar", "Selecionar", "Auswählen", "Seleziona", "Selecteren")
     fun hintRefresh() = t("Refresh", "Actualiser", "Actualizar", "Atualizar", "Aktualisieren", "Aggiorna", "Vernieuwen")
     fun pressContinue() = t("Press OK / Enter to continue", "Appuyez sur OK / Entrée pour continuer", "Pulsa OK para continuar", "Prima OK para continuar", "OK drücken zum Fortfahren", "Premi OK per continuare", "Druk op OK om door te gaan")
-    fun recoveryTitle() = t("VitaFin Safe Mode  -  Jellyfin Server Setup", "Mode sans échec VitaFin  -  Configuration Jellyfin", "Modo seguro VitaFin  -  Servidor Jellyfin", "Modo de segurança VitaFin  -  Servidor Jellyfin", "VitaFin Sicherheitsmodus  -  Jellyfin-Einrichtung", "Modalità provvisoria VitaFin  -  Server Jellyfin", "VitaFin Veilige modus  -  Jellyfin-instelling")
+    fun recoveryTitle() = t("JellyXMB Safe Mode  -  Jellyfin Server Setup", "Mode sans échec JellyXMB  -  Configuration Jellyfin", "Modo seguro JellyXMB  -  Servidor Jellyfin", "Modo de segurança JellyXMB  -  Servidor Jellyfin", "JellyXMB Sicherheitsmodus  -  Jellyfin-Einrichtung", "Modalità provvisoria JellyXMB  -  Server Jellyfin", "JellyXMB Veilige modus  -  Jellyfin-instelling")
     fun recoverySub() = t("Configure your Jellyfin instance using the Android TV keyboard.", "Configurez votre serveur Jellyfin avec le clavier Android TV.", "Configura tu servidor Jellyfin con el teclado de Android TV.", "Configura o teu servidor Jellyfin com o teclado Android TV.", "Richte deinen Jellyfin-Server mit der Android TV-Tastatur ein.", "Configura il server Jellyfin con la tastiera Android TV.", "Stel je Jellyfin-server in met het Android TV-toetsenbord.")
     fun srvConnect() = t("Connect / Refresh Jellyfin", "Connexion / Actualiser Jellyfin", "Conectar / Actualizar Jellyfin", "Ligar / Atualizar Jellyfin", "Jellyfin verbinden / aktualisieren", "Connetti / Aggiorna Jellyfin", "Jellyfin verbinden / vernieuwen")
     fun srvRecovery() = t("Configure Server (Safe Mode)", "Configurer le serveur (Mode Recovery)", "Configurar servidor (Modo seguro)", "Configurar servidor (Modo de segurança)", "Server einrichten (Abgesicherter Modus)", "Configura server (Modalità provvisoria)", "Server instellen (Veilige modus)")
-    fun srvQuit() = t("Quit VitaFin", "Quitter VitaFin", "Salir de VitaFin", "Sair do VitaFin", "VitaFin beenden", "Esci da VitaFin", "VitaFin afsluiten")
+    fun srvQuit() = t("Quit JellyXMB", "Quitter JellyXMB", "Salir de JellyXMB", "Sair do JellyXMB", "JellyXMB beenden", "Esci da JellyXMB", "JellyXMB afsluiten")
     fun noItems() = t("No items in this library.", "Aucun élément dans cette bibliothèque.", "No hay elementos en esta biblioteca.", "Sem itens nesta biblioteca.", "Keine Einträge in dieser Bibliothek.", "Nessun elemento in questa libreria.", "Geen items in deze bibliotheek.")
     fun connectFirst() = t("Connect to your Jellyfin server first.", "Connectez-vous d'abord à votre serveur Jellyfin.", "Conéctate primero a tu servidor Jellyfin.", "Liga-te primeiro ao teu servidor Jellyfin.", "Verbinde dich zuerst mit deinem Jellyfin-Server.", "Connettiti prima al tuo server Jellyfin.", "Maak eerst verbinding met je Jellyfin-server.")
     fun demoVisTitle() = t("PS3 Visualizers (1080p Demo)", "Visualiseurs PS3 (Démo 1080p)", "Visualizadores PS3 (Demo 1080p)", "Visualizadores PS3 (Demo 1080p)", "PS3-Visualisierungen (1080p Demo)", "Visualizzatori PS3 (Demo 1080p)", "PS3-visualisaties (1080p Demo)")

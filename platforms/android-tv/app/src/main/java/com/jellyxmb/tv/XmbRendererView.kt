@@ -1,4 +1,4 @@
-package com.vitafin.tv
+package com.jellyxmb.tv
 
 import android.content.Context
 import android.graphics.*
@@ -14,7 +14,7 @@ private enum class UiScreen { COLDBOOT, WARNING, RECOVERY, XMB, GAMEBOOT, MUSIC 
 
 class XmbRendererView(
     context: Context,
-    private val cfg: VitaFinConfig,
+    private val cfg: JellyXMBConfig,
     private val sound: SoundEngine,
     private val onRequestInput: (title: String, initial: String, isPassword: Boolean, cb: (String) -> Unit) -> Unit,
     private val onLaunchVideo: (title: String, target: PlaybackTarget) -> Unit,
@@ -636,7 +636,7 @@ class XmbRendererView(
         txtPaint.typeface = fontRegular
         txtPaint.textSize = txtSz
         txtPaint.color = Color.argb(a, 245, 250, 255)
-        c.drawText("VitaFin", tx, y + iconSz * 0.78f, txtPaint)
+        c.drawText("JellyXMB", tx, y + iconSz * 0.78f, txtPaint)
     }
 
     private fun drawColdboot(c: Canvas, dt: Float) {
@@ -698,7 +698,7 @@ class XmbRendererView(
             "3.  ${I18n.t("Password", "Mot de passe", "Contraseña", "Palavra-passe", "Passwort", "Password", "Wachtwoord")}:   ${if (cfg.password.isEmpty()) I18n.none() else "••••••••"}",
             "4.  ${I18n.t("Language", "Langue", "Idioma", "Idioma", "Sprache", "Lingua", "Taal")}:   < ${I18n.langDisplayName()} >",
             "5.  ${I18n.t("Test Connection & Save", "Tester la connexion et enregistrer", "Probar conexión y guardar", "Testar ligação e guardar", "Verbindung testen & speichern", "Testa connessione e salva", "Verbinding testen & opslaan")}",
-            "6.  ${I18n.t("Continue to VitaFin XMB", "Continuer vers le XMB VitaFin", "Continuar a VitaFin XMB", "Continuar para o VitaFin XMB", "Weiter zu VitaFin XMB", "Continua a VitaFin XMB", "Doorgaan naar VitaFin XMB")}"
+            "6.  ${I18n.t("Continue to JellyXMB XMB", "Continuer vers le XMB JellyXMB", "Continuar a JellyXMB XMB", "Continuar para o JellyXMB XMB", "Weiter zu JellyXMB XMB", "Continua a JellyXMB XMB", "Doorgaan naar JellyXMB XMB")}"
         )
         for (i in rows.indices) {
             val y = 320f + i * 92f

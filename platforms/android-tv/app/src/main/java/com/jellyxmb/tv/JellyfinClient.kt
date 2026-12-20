@@ -1,4 +1,4 @@
-package com.vitafin.tv
+package com.jellyxmb.tv
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -43,14 +43,14 @@ data class PlaybackTarget(
 )
 
 object JellyfinClient {
-    private fun base(cfg: VitaFinConfig): String = cfg.serverUrl.trimEnd('/')
+    private fun base(cfg: JellyXMBConfig): String = cfg.serverUrl.trimEnd('/')
 
-    fun authHeader(cfg: VitaFinConfig): String {
+    fun authHeader(cfg: JellyXMBConfig): String {
         val tok = if (cfg.accessToken.isNotEmpty()) ", Token=\"${cfg.accessToken}\"" else ""
-        return "MediaBrowser Client=\"VitaFin\", Device=\"Android TV\", DeviceId=\"${cfg.deviceId}\", Version=\"1.0.0\"$tok"
+        return "MediaBrowser Client=\"JellyXMB\", Device=\"Android TV\", DeviceId=\"${cfg.deviceId}\", Version=\"1.0.0\"$tok"
     }
 
-    private fun request(cfg: VitaFinConfig, path: String, postBody: String? = null, method: String? = null): Pair<Int, String> {
+    private fun request(cfg: JellyXMBConfig, path: String, postBody: String? = null, method: String? = null): Pair<Int, String> {
         val conn = (URL("${base(cfg)}$path").openConnection() as HttpURLConnection).apply {
             connectTimeout = 6000
             readTimeout = 10000
@@ -76,7 +76,7 @@ object JellyfinClient {
         }
     }
 
-    fun ping(cfg: VitaFinConfig, status: JfStatus): Boolean = try {
+    fun ping(cfg: JellyXMBConfig, status: JfStatus): Boolean = try {
         val (code, body) = request(cfg, "/System/Info/Public")
         if (code == 200 && body.isNotEmpty()) {
             val j = JSONObject(body)
@@ -96,7 +96,7 @@ object JellyfinClient {
         false
     }
 
-    fun authenticate(cfg: VitaFinConfig, status: JfStatus): Boolean = try {
+    fun authenticate(cfg: JellyXMBConfig, status: JfStatus): Boolean = try {
         val payload = JSONObject().put("Username", cfg.username).put("Pw", cfg.password).toString()
         val (code, body) = request(cfg, "/Users/AuthenticateByName", payload)
         if (code == 200 && body.isNotEmpty()) {
@@ -114,7 +114,7 @@ object JellyfinClient {
         false
     }
 
-    fun getViews(cfg: VitaFinConfig): List<JfView> = try {
+    fun getViews(cfg: JellyXMBConfig): List<JfView> = try {
         val (code, body) = request(cfg, "/Users/${cfg.userId}/Views")
         if (code != 200) emptyList() else {
             val arr = JSONObject(body).optJSONArray("Items") ?: return emptyList()
@@ -215,21 +215,21 @@ object JellyfinClient {
         return out
     }
 
-    fun getItems(cfg: VitaFinConfig, parentId: String): List<JfItem> = try {
+    fun getItems(cfg: JellyXMBConfig, parentId: String): List<JfItem> = try {
         val (code, body) = request(cfg, "/Users/${cfg.userId}/Items?ParentId=$parentId&Limit=80&SortBy=IndexNumber,SortName&SortOrder=Ascending&Fields=Overview,MediaSources,ProductionYear")
         if (code == 200) parseItems(body) else emptyList()
     } catch (_: Exception) {
         emptyList()
     }
 
-    fun getResume(cfg: VitaFinConfig): List<JfItem> = try {
+    fun getResume(cfg: JellyXMBConfig): List<JfItem> = try {
         val (code, body) = request(cfg, "/Users/${cfg.userId}/Items/Resume?Limit=32&MediaTypes=Video&Fields=Overview,MediaSources,ProductionYear")
         if (code == 200) parseItems(body) else emptyList()
     } catch (_: Exception) {
         emptyList()
     }
 
-    fun fetchPoster(cfg: VitaFinConfig, item: JfItem): Bitmap? {
+    fun fetchPoster(cfg: JellyXMBConfig, item: JfItem): Bitmap? {
         if (!item.hasPrimaryImage || item.imageItemId.isEmpty()) return null
         return try {
             val tagPart = if (item.primaryImageTag.isNotEmpty()) "tag=${item.primaryImageTag}&" else ""
@@ -258,7 +258,7 @@ object JellyfinClient {
         return vOk && aOk
     }
 
-    fun resolvePlayback(cfg: VitaFinConfig, item: JfItem): PlaybackTarget {
+    fun resolvePlayback(cfg: JellyXMBConfig, item: JfItem): PlaybackTarget {
         var msId = item.id
         var playSid = ""
         var useDp = cfg.preferDirectPlay && canDirectPlay(item)
@@ -296,7 +296,7 @@ object JellyfinClient {
         return PlaybackTarget(url, useDp, item.id, msId, playSid)
     }
 
-    fun reportSession(cfg: VitaFinConfig, itemId: String, msId: String, playSid: String, started: Boolean) {
+    fun reportSession(cfg: JellyXMBConfig, itemId: String, msId: String, playSid: String, started: Boolean) {
         if (cfg.accessToken.isEmpty() || itemId.isEmpty()) return
         try {
             val payload = JSONObject()
@@ -312,6 +312,6 @@ object JellyfinClient {
         }
     }
 
-    fun buildAudioUrl(cfg: VitaFinConfig, item: JfItem): String =
+    fun buildAudioUrl(cfg: JellyXMBConfig, item: JfItem): String =
         "${base(cfg)}/Audio/${item.id}/universal?UserId=${cfg.userId}&DeviceId=${cfg.deviceId}&Container=mp3,aac,flac,wav&AudioCodec=aac&api_key=${cfg.accessToken}"
 }
