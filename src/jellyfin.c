@@ -112,7 +112,7 @@ static void apply_vitavpn_proxy(CURL *curl, const char *url) {
         else if (strcmp(k, "password") == 0) snprintf(pass, sizeof(pass), "%s", v);
     }
     fclose(f);
-    if (!enabled || !ip[0] || port <= 0) return;
+    if (!enabled || (mode != 0 && mode != 1) || !ip[0] || port <= 0) return;
     if (bypass_lan && url) {
         const char *h = strstr(url, "://");
         h = h ? (h + 3) : url;
@@ -131,17 +131,244 @@ static void apply_vitavpn_proxy(CURL *curl, const char *url) {
     }
 }
 
+static void build_clean_url(const char *server_url, const char *path, char *out, size_t out_sz) {
+    char clean[256];
+    const char *s = server_url ? server_url : "";
+    while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n') s++;
+    snprintf(clean, sizeof(clean), "%s", s);
+    size_t len = strlen(clean);
+    while (len > 0 && (clean[len - 1] == ' ' || clean[len - 1] == '\t' || clean[len - 1] == '\r' || clean[len - 1] == '\n' || clean[len - 1] == '/')) {
+        clean[--len] = '\0';
+    }
+    if (strstr(clean, "://") == NULL) {
+        snprintf(out, out_sz, "http://%s%s", clean, path ? path : "");
+    } else {
+        snprintf(out, out_sz, "%s%s", clean, path ? path : "");
+    }
+}
+
+static bool mb_append(MemBuf *mb, const void *ptr, size_t add) {
+    if (add == 0) return true;
+    if (mb->size + add + 1 > mb->cap) {
+        size_t new_cap = (mb->cap == 0) ? 8192 : mb->cap * 2;
+        while (new_cap < mb->size + add + 1) new_cap *= 2;
+        if (new_cap > MAX_HTTP_BUF) return false;
+        uint8_t *tmp = (uint8_t *)realloc(mb->data, new_cap);
+        if (!tmp) return false;
+        mb->data = tmp;
+        mb->cap  = new_cap;
+    }
+    memcpy(mb->data + mb->size, ptr, add);
+    mb->size += add;
+    mb->data[mb->size] = '\0';
+    return true;
+}
+
+static int scenet_resolve_v4(const char *host, SceNetInAddr *out) {
+    if (sceNetInetPton(SCE_NET_AF_INET, host, out) == 1) return 0;
+    int rid = sceNetResolverCreate("vf_dns", NULL, 0);
+    if (rid < 0) return -1;
+    int r = sceNetResolverStartNtoa(rid, host, out, 0, 0, 0);
+    sceNetResolverDestroy(rid);
+    return (r >= 0) ? 0 : -1;
+}
+
+static bool scenet_send_all(int sock, const uint8_t *buf, size_t len) {
+    size_t sent = 0;
+    while (sent < len) {
+        int r = sceNetSend(sock, buf + sent, (unsigned int)(len - sent), 0);
+        if (r <= 0) return false;
+        sent += (size_t)r;
+    }
+    return true;
+}
+
+static void decode_chunked_inplace(MemBuf *mb) {
+    if (!mb->data || mb->size == 0) return;
+    uint8_t *src = mb->data;
+    size_t slen = mb->size;
+    size_t rpos = 0, wpos = 0;
+    while (rpos < slen) {
+        size_t csz = 0;
+        bool got_hex = false;
+        while (rpos < slen) {
+            char c = (char)src[rpos];
+            if (c >= '0' && c <= '9') { csz = (csz << 4) | (size_t)(c - '0'); got_hex = true; rpos++; }
+            else if (c >= 'a' && c <= 'f') { csz = (csz << 4) | (size_t)(c - 'a' + 10); got_hex = true; rpos++; }
+            else if (c >= 'A' && c <= 'F') { csz = (csz << 4) | (size_t)(c - 'A' + 10); got_hex = true; rpos++; }
+            else break;
+        }
+        while (rpos < slen && src[rpos] != '\n') rpos++;
+        if (rpos < slen) rpos++;
+        if (!got_hex || csz == 0) break;
+        if (rpos + csz > slen) csz = slen - rpos;
+        memmove(src + wpos, src + rpos, csz);
+        wpos += csz;
+        rpos += csz;
+        if (rpos < slen && src[rpos] == '\r') rpos++;
+        if (rpos < slen && src[rpos] == '\n') rpos++;
+    }
+    mb->size = wpos;
+    src[wpos] = '\0';
+}
+
+static long http_request_scenet(const VitaFinConfig *cfg, const char *method, const char *full_url,
+                                const char *post_body, MemBuf *out, char *err_buf, size_t err_sz) {
+    if (strncasecmp(full_url, "http://", 7) != 0) return -2;
+    const char *hp = full_url + 7;
+    const char *slash = strchr(hp, '/');
+    const char *req_path = slash ? slash : "/";
+    size_t hplen = slash ? (size_t)(slash - hp) : strlen(hp);
+    if (hplen == 0 || hplen >= 128) return -1;
+
+    char host[128];
+    int port = 80;
+    const char *col = NULL;
+    for (size_t i = 0; i < hplen; i++) {
+        if (hp[i] == ':') col = hp + i;
+    }
+    if (col) {
+        size_t hl = (size_t)(col - hp);
+        if (hl == 0 || hl >= sizeof(host)) return -1;
+        memcpy(host, hp, hl);
+        host[hl] = '\0';
+        port = atoi(col + 1);
+        if (port <= 0 || port > 65535) port = 80;
+    } else {
+        memcpy(host, hp, hplen);
+        host[hplen] = '\0';
+    }
+
+    int net_state = 0;
+    if (sceNetCtlInetGetState(&net_state) >= 0 && net_state != SCE_NETCTL_STATE_CONNECTED) {
+        if (err_buf && err_sz > 0) snprintf(err_buf, err_sz, "Wi-Fi not connected");
+        return -1;
+    }
+
+    SceNetInAddr ip;
+    if (scenet_resolve_v4(host, &ip) < 0) {
+        if (err_buf && err_sz > 0) snprintf(err_buf, err_sz, "DNS failed: %s", host);
+        return -1;
+    }
+
+    int sock = sceNetSocket("vf_http", SCE_NET_AF_INET, SCE_NET_SOCK_STREAM, 0);
+    if (sock < 0) {
+        if (err_buf && err_sz > 0) snprintf(err_buf, err_sz, "Socket error");
+        return -1;
+    }
+
+    int tmo = 6000000;
+    sceNetSetsockopt(sock, SCE_NET_SOL_SOCKET, SCE_NET_SO_RCVTIMEO, &tmo, sizeof(tmo));
+    sceNetSetsockopt(sock, SCE_NET_SOL_SOCKET, SCE_NET_SO_SNDTIMEO, &tmo, sizeof(tmo));
+
+    SceNetSockaddrIn sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sin_len = sizeof(sa);
+    sa.sin_family = SCE_NET_AF_INET;
+    sa.sin_port = sceNetHtons((uint16_t)port);
+    sa.sin_addr = ip;
+
+    if (sceNetConnect(sock, (const SceNetSockaddr *)&sa, sizeof(sa)) < 0) {
+        sceNetSocketClose(sock);
+        if (err_buf && err_sz > 0) snprintf(err_buf, err_sz, "Connect failed: %s:%d", host, port);
+        return -1;
+    }
+
+    char auth_hdr[384];
+    build_auth_header(cfg, auth_hdr, sizeof(auth_hdr));
+    size_t blen = post_body ? strlen(post_body) : 0;
+
+    char req[1536];
+    int rlen = snprintf(req, sizeof(req),
+        "%s %s HTTP/1.1\r\n"
+        "Host: %s:%d\r\n"
+        "%s\r\n"
+        "Accept: application/json\r\n"
+        "Connection: close\r\n",
+        method, req_path, host, port, auth_hdr);
+    if (cfg->access_token[0]) {
+        rlen += snprintf(req + rlen, sizeof(req) - (size_t)rlen, "X-Emby-Token: %s\r\n", cfg->access_token);
+    }
+    if (post_body) {
+        rlen += snprintf(req + rlen, sizeof(req) - (size_t)rlen,
+            "Content-Type: application/json\r\nContent-Length: %u\r\n", (unsigned int)blen);
+    }
+    rlen += snprintf(req + rlen, sizeof(req) - (size_t)rlen, "\r\n");
+
+    bool ok_send = scenet_send_all(sock, (const uint8_t *)req, (size_t)rlen);
+    if (ok_send && post_body && blen > 0) {
+        ok_send = scenet_send_all(sock, (const uint8_t *)post_body, blen);
+    }
+    if (!ok_send) {
+        sceNetSocketClose(sock);
+        if (err_buf && err_sz > 0) snprintf(err_buf, err_sz, "Send failed");
+        return -1;
+    }
+
+    MemBuf raw;
+    memset(&raw, 0, sizeof(raw));
+    uint8_t tmp[4096];
+    int hdr_end = -1;
+    long content_len = -1;
+    bool chunked = false;
+    while (1) {
+        int r = sceNetRecv(sock, tmp, sizeof(tmp), 0);
+        if (r <= 0) break;
+        if (!mb_append(&raw, tmp, (size_t)r)) break;
+        if (hdr_end < 0 && raw.size >= 4) {
+            char *eoh = strstr((char *)raw.data, "\r\n\r\n");
+            if (eoh) {
+                hdr_end = (int)(eoh - (char *)raw.data) + 4;
+                char *cl = strstr((char *)raw.data, "Content-Length:");
+                if (!cl) cl = strstr((char *)raw.data, "content-length:");
+                if (cl && cl < eoh) content_len = atol(cl + 15);
+                char *te = strstr((char *)raw.data, "Transfer-Encoding:");
+                if (!te) te = strstr((char *)raw.data, "transfer-encoding:");
+                if (te && te < eoh && (strstr(te, "chunked") != NULL)) chunked = true;
+            }
+        }
+        if (hdr_end >= 0 && content_len >= 0 && (long)(raw.size - (size_t)hdr_end) >= content_len) {
+            break;
+        }
+    }
+    sceNetSocketClose(sock);
+
+    if (hdr_end < 0 || !raw.data) {
+        free(raw.data);
+        if (err_buf && err_sz > 0) snprintf(err_buf, err_sz, "Empty HTTP response");
+        return -1;
+    }
+
+    long http_code = 0;
+    const char *sp = strchr((const char *)raw.data, ' ');
+    if (sp) http_code = atol(sp + 1);
+
+    size_t body_len = raw.size - (size_t)hdr_end;
+    if (content_len >= 0 && (size_t)content_len < body_len) body_len = (size_t)content_len;
+    if (body_len > 0) {
+        mb_append(out, raw.data + hdr_end, body_len);
+        if (chunked) decode_chunked_inplace(out);
+    }
+    free(raw.data);
+    return http_code;
+}
+
 static long http_request(const VitaFinConfig *cfg, const char *path, const char *post_body, MemBuf *out, char *err_buf, size_t err_sz) {
     memset(out, 0, sizeof(*out));
+    char url[512];
+    build_clean_url(cfg->server_url, path, url, sizeof(url));
+
+    if (strncasecmp(url, "http://", 7) == 0) {
+        long sc = http_request_scenet(cfg, post_body ? "POST" : "GET", url, post_body, out, err_buf, err_sz);
+        if (sc != 301 && sc != 302 && sc != 307 && sc != 308) return sc;
+        free(out->data);
+        memset(out, 0, sizeof(*out));
+    }
+
     if (!g_curl) g_curl = curl_easy_init();
     if (!g_curl) return -1;
 
     curl_easy_reset(g_curl);
-
-    char url[512];
-    size_t base_len = strlen(cfg->server_url);
-    while (base_len > 0 && cfg->server_url[base_len - 1] == '/') base_len--;
-    snprintf(url, sizeof(url), "%.*s%s", (int)base_len, cfg->server_url, path);
 
     struct curl_slist *headers = NULL;
     char auth_hdr[384];
@@ -162,7 +389,10 @@ static long http_request(const VitaFinConfig *cfg, const char *path, const char 
     curl_easy_setopt(g_curl, CURLOPT_HTTPHEADER, headers);
     curl_easy_setopt(g_curl, CURLOPT_WRITEFUNCTION, curl_write_cb);
     curl_easy_setopt(g_curl, CURLOPT_WRITEDATA, out);
-    curl_easy_setopt(g_curl, CURLOPT_CONNECTTIMEOUT, 5L);
+    curl_easy_setopt(g_curl, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(g_curl, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4);
+    curl_easy_setopt(g_curl, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(g_curl, CURLOPT_CONNECTTIMEOUT, 6L);
     curl_easy_setopt(g_curl, CURLOPT_TIMEOUT, 12L);
     curl_easy_setopt(g_curl, CURLOPT_TCP_KEEPALIVE, 1L);
     curl_easy_setopt(g_curl, CURLOPT_SSL_VERIFYPEER, 0L);
@@ -468,9 +698,6 @@ bool jellyfin_can_direct_play(const JellyfinItem *item) {
 }
 
 void jellyfin_resolve_hls(const VitaFinConfig *cfg, const JellyfinItem *item, char *out_session_id, size_t sess_sz, char *out_ms_id, size_t ms_sz, char *out_url, size_t out_sz) {
-    size_t base_len = strlen(cfg->server_url);
-    while (base_len > 0 && cfg->server_url[base_len - 1] == '/') base_len--;
-
     snprintf(out_ms_id, ms_sz, "%s", item->id);
     if (cfg->user_id[0] && cfg->access_token[0]) {
         char pb_path[192];
@@ -505,14 +732,16 @@ void jellyfin_resolve_hls(const VitaFinConfig *cfg, const JellyfinItem *item, ch
         free(body);
     }
 
-    snprintf(out_url, out_sz,
-        "%.*s/Videos/%s/master.m3u8?mediaSourceId=%s&videoCodec=h264&audioCodec=aac"
+    char hls_path[640];
+    snprintf(hls_path, sizeof(hls_path),
+        "/Videos/%s/master.m3u8?mediaSourceId=%s&videoCodec=h264&audioCodec=aac"
         "&maxWidth=1280&maxHeight=720&videoBitRate=%d&audioBitRate=192000"
         "&audioChannels=2&audioSampleRate=48000&profile=high&level=41"
         "&segmentContainer=mp4&minSegments=1&breakOnNonKeyFrames=true"
         "&transcodingMaxAudioChannels=2&playSessionId=%s&deviceId=%s&api_key=%s",
-        (int)base_len, cfg->server_url, item->id, out_ms_id,
+        item->id, out_ms_id,
         cfg->max_video_bitrate, out_session_id, cfg->device_id, cfg->access_token);
+    build_clean_url(cfg->server_url, hls_path, out_url, out_sz);
 }
 
 void jellyfin_report_playback(const VitaFinConfig *cfg, const char *item_id, const char *ms_id, const char *play_session_id, bool started) {
@@ -530,15 +759,22 @@ void jellyfin_report_playback(const VitaFinConfig *cfg, const char *item_id, con
 }
 
 void jellyfin_stop_transcode(const VitaFinConfig *cfg, const char *play_session_id) {
-    if (!g_curl || !cfg->server_url[0]) return;
-    size_t base_len = strlen(cfg->server_url);
-    while (base_len > 0 && cfg->server_url[base_len - 1] == '/') base_len--;
+    if (!cfg->server_url[0]) return;
+    char path[256], url[512];
+    snprintf(path, sizeof(path),
+        "/Videos/ActiveEncodings?DeviceId=%s&PlaySessionId=%s",
+        cfg->device_id, play_session_id ? play_session_id : "");
+    build_clean_url(cfg->server_url, path, url, sizeof(url));
 
-    char url[512];
-    snprintf(url, sizeof(url),
-        "%.*s/Videos/ActiveEncodings?DeviceId=%s&PlaySessionId=%s",
-        (int)base_len, cfg->server_url, cfg->device_id, play_session_id ? play_session_id : "");
+    if (strncasecmp(url, "http://", 7) == 0) {
+        MemBuf mb;
+        memset(&mb, 0, sizeof(mb));
+        http_request_scenet(cfg, "DELETE", url, NULL, &mb, NULL, 0);
+        free(mb.data);
+        return;
+    }
 
+    if (!g_curl) return;
     char auth_hdr[320];
     build_auth_header(cfg, auth_hdr, sizeof(auth_hdr));
 
@@ -554,9 +790,10 @@ void jellyfin_stop_transcode(const VitaFinConfig *cfg, const char *play_session_
     curl_easy_setopt(g_curl, CURLOPT_URL, url);
     curl_easy_setopt(g_curl, CURLOPT_CUSTOMREQUEST, "DELETE");
     curl_easy_setopt(g_curl, CURLOPT_HTTPHEADER, hdrs);
+    curl_easy_setopt(g_curl, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(g_curl, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4);
     curl_easy_setopt(g_curl, CURLOPT_SSL_VERIFYPEER, 0L);
     curl_easy_setopt(g_curl, CURLOPT_SSL_VERIFYHOST, 0L);
-    apply_vitavpn_proxy(g_curl, url);
     curl_easy_setopt(g_curl, CURLOPT_CONNECTTIMEOUT, 3L);
     curl_easy_setopt(g_curl, CURLOPT_TIMEOUT, 4L);
     apply_vitavpn_proxy(g_curl, url);
@@ -565,11 +802,10 @@ void jellyfin_stop_transcode(const VitaFinConfig *cfg, const char *play_session_
 }
 
 void jellyfin_build_audio_url(const VitaFinConfig *cfg, const JellyfinItem *item, char *out_url, size_t out_sz) {
-    size_t base_len = strlen(cfg->server_url);
-    while (base_len > 0 && cfg->server_url[base_len - 1] == '/') base_len--;
-
-    snprintf(out_url, out_sz,
-        "%.*s/Audio/%s/stream.wav?static=false&AudioCodec=pcm_s16le"
+    char aud_path[256];
+    snprintf(aud_path, sizeof(aud_path),
+        "/Audio/%s/stream.wav?static=false&AudioCodec=pcm_s16le"
         "&AudioSampleRate=48000&AudioChannels=2&DeviceId=%s&api_key=%s",
-        (int)base_len, cfg->server_url, item->id, cfg->device_id, cfg->access_token);
+        item->id, cfg->device_id, cfg->access_token);
+    build_clean_url(cfg->server_url, aud_path, out_url, out_sz);
 }

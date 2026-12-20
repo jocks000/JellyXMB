@@ -116,6 +116,13 @@ static bool run_os_keyboard(const char *title_utf8, char *buf, size_t buf_sz, bo
     bool ok = (res.result == SCE_COMMON_DIALOG_RESULT_OK);
     if (ok) {
         utf16_to_utf8(res_u16, buf, buf_sz);
+        size_t sl = strlen(buf);
+        while (sl > 0 && (buf[sl - 1] == ' ' || buf[sl - 1] == '\t' || buf[sl - 1] == '\r' || buf[sl - 1] == '\n')) buf[--sl] = '\0';
+        if (is_url && buf[0] && strstr(buf, "://") == NULL) {
+            char tmp[256];
+            snprintf(tmp, sizeof(tmp), "http://%.240s", buf);
+            snprintf(buf, buf_sz, "%.*s", (int)(buf_sz - 1), tmp);
+        }
         audio_play(XMB_SND_DECIDE);
     } else {
         audio_play(XMB_SND_CANCEL);

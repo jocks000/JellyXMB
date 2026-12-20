@@ -739,7 +739,7 @@ static int hook_sceNetRecv(int s, void *buf, unsigned int len, int flags) {
     size_t got = wg_rx_pop(c, (uint8_t *)buf, len);
     if (got > 0) return (int)got;
     if (c->closed) return 0;
-    for (int tries = 0; tries < 8; tries++) {
+    for (int tries = 0; tries < 24; tries++) {
         int r = wg_pump_one(c, NULL, NULL);
         got = wg_rx_pop(c, (uint8_t *)buf, len);
         if (got > 0) return (int)got;
@@ -797,6 +797,8 @@ static int hook_sceNetConnect(int s, const SceNetSockaddr *addr, unsigned int ad
     proxy_addr.sin_port        = (uint16_t)(((g_cfg.proxy_port & 0xFFu) << 8) | ((g_cfg.proxy_port >> 8) & 0xFFu));
     proxy_addr.sin_addr.s_addr = g_cfg.proxy_ip_be;
 
+    int nb_off = 0;
+    sceNetSetsockopt(s, SCE_NET_SOL_SOCKET, SCE_NET_SO_NBIO, &nb_off, sizeof(nb_off));
     int rc = TAI_CONTINUE(int, g_ref_connect, s, (const SceNetSockaddr *)&proxy_addr, sizeof(proxy_addr));
     if (rc < 0) return rc;
 
