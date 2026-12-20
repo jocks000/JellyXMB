@@ -2,10 +2,13 @@
 #include "i18n_pc.h"
 
 #include <SDL2/SDL.h>
-#include <SDL2/SDL_image.h>
-#include <SDL2/SDL_mixer.h>
 #include <SDL2/SDL_ttf.h>
 #include <curl/curl.h>
+
+#define STBI_ONLY_PNG
+#define STBI_ONLY_JPEG
+#define STB_IMAGE_IMPLEMENTATION
+#include "stb_image.h"
 
 #include <math.h>
 #include <stdbool.h>
@@ -130,16 +133,140 @@ static char           g_cfg_path[384]   = "config.json";
 static SDL_Window    *g_win            = NULL;
 static SDL_Renderer  *g_ren            = NULL;
 static SDL_Texture   *g_icons[ICO_COUNT];
-static Mix_Chunk     *g_sfx[SND_COUNT];
-static Mix_Chunk     *g_coldboot_sfx   = NULL;
-static Mix_Chunk     *g_gameboot_sfx   = NULL;
+typedef struct {
+    int16_t *pcm;
+    uint32_t samples;
+} PcWav;
+
+typedef struct {
+    const int16_t *pcm;
+    uint32_t       samples;
+    uint32_t       pos;
+    bool           active;
+} PcVoice;
+
+static PcConfig       g_cfg;
+static SDL_AudioDeviceID g_audio_dev   = 0;
+static PcVoice           g_voices[4];
+static PcWav            *g_sfx[SND_COUNT];
+static PcWav            *g_coldboot_sfx = NULL;
+static PcWav            *g_gameboot_sfx = NULL;
+
+static void pc_audio_cb(void *userdata, Uint8 *stream, int len) {
+    (void)userdata;
+    memset(stream, 0, (size_t)len);
+    int16_t *out = (int16_t *)stream;
+    uint32_t n = (uint32_t)(len / 2);
+    for (int v = 0; v < 4; v++) {
+        if (!g_voices[v].active) continue;
+        uint32_t rem = g_voices[v].samples - g_voices[v].pos;
+        uint32_t cnt = rem < n ? rem : n;
+        const int16_t *src = g_voices[v].pcm + g_voices[v].pos;
+        for (uint32_t i = 0; i < cnt; i++) {
+            int32_t s = (int32_t)out[i] + (int32_t)src[i];
+            if (s > 32767) s = 32767;
+            else if (s < -32768) s = -32768;
+            out[i] = (int16_t)s;
+        }
+        g_voices[v].pos += cnt;
+        if (g_voices[v].pos >= g_voices[v].samples) g_voices[v].active = false;
+    }
+}
+
+static PcWav *pc_load_wav(const char *path) {
+    SDL_AudioSpec spec;
+    Uint8 *buf = NULL;
+    Uint32 len = 0;
+    if (!SDL_LoadWAV(path, &spec, &buf, &len)) return NULL;
+    SDL_AudioCVT cvt;
+    int16_t *pcm = NULL;
+    uint32_t samples = 0;
+    if (SDL_BuildAudioCVT(&cvt, spec.format, spec.channels, spec.freq, AUDIO_S16LSB, 2, 48000) >= 0) {
+        if (cvt.needed) {
+            cvt.len = (int)len;
+            cvt.buf = (Uint8 *)malloc((size_t)len * (size_t)cvt.len_mult);
+            if (cvt.buf) {
+                memcpy(cvt.buf, buf, len);
+                if (SDL_ConvertAudio(&cvt) == 0) {
+                    pcm = (int16_t *)cvt.buf;
+                    samples = (uint32_t)(cvt.len_cvt / 2);
+                } else {
+                    free(cvt.buf);
+                }
+            }
+        } else {
+            pcm = (int16_t *)malloc(len);
+            if (pcm) {
+                memcpy(pcm, buf, len);
+                samples = len / 2;
+            }
+        }
+    }
+    SDL_FreeWAV(buf);
+    if (!pcm || samples == 0) { free(pcm); return NULL; }
+    PcWav *w = (PcWav *)malloc(sizeof(PcWav));
+    if (!w) { free(pcm); return NULL; }
+    w->pcm = pcm;
+    w->samples = samples;
+    return w;
+}
+
+static void pc_free_wav(PcWav *w) {
+    if (!w) return;
+    if (g_audio_dev) {
+        SDL_LockAudioDevice(g_audio_dev);
+        for (int v = 0; v < 4; v++) {
+            if (g_voices[v].active && g_voices[v].pcm == w->pcm) g_voices[v].active = false;
+        }
+        SDL_UnlockAudioDevice(g_audio_dev);
+    }
+    free(w->pcm);
+    free(w);
+}
+
+static void pc_play_wav(PcWav *w) {
+    if (!g_cfg.enable_sounds || !w || !g_audio_dev) return;
+    SDL_LockAudioDevice(g_audio_dev);
+    int slot = 0;
+    for (int v = 0; v < 4; v++) {
+        if (!g_voices[v].active) { slot = v; break; }
+    }
+    g_voices[slot].pcm = w->pcm;
+    g_voices[slot].samples = w->samples;
+    g_voices[slot].pos = 0;
+    g_voices[slot].active = true;
+    SDL_UnlockAudioDevice(g_audio_dev);
+}
+
+static SDL_Surface *stb_rgba_to_surf(unsigned char *rgba, int w, int h) {
+    if (!rgba || w <= 0 || h <= 0) { if (rgba) stbi_image_free(rgba); return NULL; }
+    SDL_Surface *s = SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_RGBA32);
+    if (s) {
+        for (int y = 0; y < h; y++) {
+            memcpy((uint8_t *)s->pixels + y * s->pitch, rgba + (size_t)y * (size_t)w * 4, (size_t)w * 4);
+        }
+    }
+    stbi_image_free(rgba);
+    return s;
+}
+
+static SDL_Surface *stb_load_surf_file(const char *path) {
+    int w = 0, h = 0, ch = 0;
+    unsigned char *rgba = stbi_load(path, &w, &h, &ch, 4);
+    return stb_rgba_to_surf(rgba, w, h);
+}
+
+static SDL_Surface *stb_load_surf_mem(const void *data, size_t size) {
+    int w = 0, h = 0, ch = 0;
+    unsigned char *rgba = stbi_load_from_memory((const stbi_uc *)data, (int)size, &w, &h, &ch, 4);
+    return stb_rgba_to_surf(rgba, w, h);
+}
 static TTF_Font      *g_fnt_reg[6];
 static TTF_Font      *g_fnt_bold[4];
 static TTF_Font      *g_fnt_light[4];
 static TextCacheEntry g_tcache[TEXT_CACHE_N];
 static uint32_t       g_frame_tick     = 0;
 static CURL          *g_curl           = NULL;
-static PcConfig       g_cfg;
 static int            g_lang_idx       = 0;
 
 static ScreenMode     g_screen         = SCR_COLDBOOT;
@@ -241,7 +368,7 @@ static void asset_path(char *dst, size_t sz, const char *rel) {
 }
 
 static void play_sfx(SndId id) {
-    if (g_cfg.enable_sounds && g_sfx[id]) Mix_PlayChannel(-1, g_sfx[id], 0);
+    pc_play_wav(g_sfx[id]);
 }
 
 static void spawn_particle(Particle *p, bool rx) {
@@ -681,11 +808,8 @@ static void refresh_poster_now(void) {
     snprintf(path, sizeof(path), "/Items/%s/Images/Primary?tag=%s&maxWidth=420&maxHeight=620&format=Png", it->image_id, it->image_tag);
     MemBuf mb;
     if (jf_http(path, NULL, &mb) == 200 && mb.data && mb.size > 16) {
-        SDL_RWops *rw = SDL_RWFromConstMem(mb.data, (int)mb.size);
-        if (rw) {
-            SDL_Surface *s = IMG_Load_RW(rw, 1);
-            if (s) { g_poster = SDL_CreateTextureFromSurface(g_ren, s); SDL_FreeSurface(s); }
-        }
+        SDL_Surface *s = stb_load_surf_mem(mb.data, mb.size);
+        if (s) { g_poster = SDL_CreateTextureFromSurface(g_ren, s); SDL_FreeSurface(s); }
     }
     free(mb.data);
 }
@@ -937,11 +1061,7 @@ static bool launch_external_video(const char *title, const char *url) {
 static SDL_Surface *load_rgba_surf(const char *rel) {
     char p[512];
     asset_path(p, sizeof(p), rel);
-    SDL_Surface *s = IMG_Load(p);
-    if (!s) return NULL;
-    SDL_Surface *cv = SDL_ConvertSurfaceFormat(s, SDL_PIXELFORMAT_RGBA32, 0);
-    SDL_FreeSurface(s);
-    return cv;
+    return stb_load_surf_file(p);
 }
 
 static void build_gaia(void) {
@@ -1019,7 +1139,7 @@ static void build_gaia(void) {
     }
     char p[512];
     asset_path(p, sizeof(p), "visualizers/earth_disk.png");
-    SDL_Surface *sd = IMG_Load(p);
+    SDL_Surface *sd = stb_load_surf_file(p);
     if (sd) { g_sun_disk = SDL_CreateTextureFromSurface(g_ren, sd); SDL_FreeSurface(sd); }
 
     g_gaia_lut = (GaiaLutPx *)calloc((size_t)GAIA_SPH_SZ * GAIA_SPH_SZ, sizeof(GaiaLutPx));
@@ -1172,7 +1292,7 @@ static void load_assets(void) {
     char p[512];
     for (int i = 0; i < ICO_COUNT; i++) {
         asset_path(p, sizeof(p), kIcoRel[i]);
-        SDL_Surface *s = IMG_Load(p);
+        SDL_Surface *s = stb_load_surf_file(p);
         if (s) { g_icons[i] = SDL_CreateTextureFromSurface(g_ren, s); SDL_FreeSurface(s); }
     }
     static const char *kSndRel[SND_COUNT] = {
@@ -1180,9 +1300,9 @@ static void load_assets(void) {
         "sounds/snd_category_decide.wav", "sounds/snd_option.wav", "sounds/snd_system_ok.wav",
         "sounds/snd_system_ng.wav", "sounds/snd_error.wav"
     };
-    for (int i = 0; i < SND_COUNT; i++) { asset_path(p, sizeof(p), kSndRel[i]); g_sfx[i] = Mix_LoadWAV(p); }
-    asset_path(p, sizeof(p), "sounds/coldboot.wav"); g_coldboot_sfx = Mix_LoadWAV(p);
-    asset_path(p, sizeof(p), "sounds/gameboot.wav"); g_gameboot_sfx = Mix_LoadWAV(p);
+    for (int i = 0; i < SND_COUNT; i++) { asset_path(p, sizeof(p), kSndRel[i]); g_sfx[i] = pc_load_wav(p); }
+    asset_path(p, sizeof(p), "sounds/coldboot.wav"); g_coldboot_sfx = pc_load_wav(p);
+    asset_path(p, sizeof(p), "sounds/gameboot.wav"); g_gameboot_sfx = pc_load_wav(p);
 
     int rs[6] = { 28, 32, 36, 40, 46, 88 };
     int bs[4] = { 34, 38, 42, 46 };
@@ -1204,7 +1324,7 @@ static char *rec_field_ptr(size_t *max_len) {
 }
 
 static void enter_after_warning(void) {
-    if (g_coldboot_sfx) { Mix_FreeChunk(g_coldboot_sfx); g_coldboot_sfx = NULL; }
+    if (g_coldboot_sfx) { pc_free_wav(g_coldboot_sfx); g_coldboot_sfx = NULL; }
     if (!g_cfg.first_boot_done) { g_screen = SCR_RECOVERY; g_rec_first = true; }
     else { g_screen = SCR_XMB; connect_and_sync(); }
 }
@@ -1221,9 +1341,16 @@ int main(int argc, char **argv) {
     cfg_load();
     curl_global_init(CURL_GLOBAL_DEFAULT);
     g_curl = curl_easy_init();
-    IMG_Init(IMG_INIT_PNG | IMG_INIT_JPG);
     TTF_Init();
-    Mix_OpenAudio(48000, AUDIO_S16LSB, 2, 1024);
+    SDL_AudioSpec want;
+    memset(&want, 0, sizeof(want));
+    want.freq = 48000;
+    want.format = AUDIO_S16LSB;
+    want.channels = 2;
+    want.samples = 1024;
+    want.callback = pc_audio_cb;
+    g_audio_dev = SDL_OpenAudioDevice(NULL, 0, &want, NULL, 0);
+    if (g_audio_dev) SDL_PauseAudioDevice(g_audio_dev, 0);
 
     if (SDL_NumJoysticks() > 0 && SDL_IsGameController(0)) g_pad = SDL_GameControllerOpen(0);
 
@@ -1242,7 +1369,7 @@ int main(int argc, char **argv) {
     for (int i = 0; i < PARTICLE_MAX; i++) spawn_particle(&g_parts[i], true);
     populate_static();
 
-    if (g_cfg.enable_sounds && g_coldboot_sfx) Mix_PlayChannel(-1, g_coldboot_sfx, 0);
+    pc_play_wav(g_coldboot_sfx);
 
     bool running = true;
     Uint64 last_ticks = SDL_GetPerformanceCounter();
@@ -1375,7 +1502,7 @@ int main(int argc, char **argv) {
                             snprintf(g_gb_item_id, sizeof(g_gb_item_id), "%.39s", it->id);
                             jf_resolve_playback(it, g_gb_url, sizeof(g_gb_url), g_gb_session, sizeof(g_gb_session), &g_gb_dp);
                             g_screen = SCR_GAMEBOOT; g_phase_t = 0.0f;
-                            if (g_cfg.enable_sounds && g_gameboot_sfx) Mix_PlayChannel(-1, g_gameboot_sfx, 0);
+                            pc_play_wav(g_gameboot_sfx);
                         } else if (it->type == 3) {
                             play_sfx(SND_DECIDE);
                             snprintf(g_mus_title, sizeof(g_mus_title), "%.95s", it->name);
@@ -1682,18 +1809,17 @@ int main(int argc, char **argv) {
     free(g_earth_rgb); free(g_cloud_a); free(g_spec_m); free(g_canyon_nm); free(g_irid_rgb);
     for (int i = 0; i < TEXT_CACHE_N; i++) if (g_tcache[i].tex) SDL_DestroyTexture(g_tcache[i].tex);
     for (int i = 0; i < ICO_COUNT; i++) if (g_icons[i]) SDL_DestroyTexture(g_icons[i]);
-    for (int i = 0; i < SND_COUNT; i++) if (g_sfx[i]) Mix_FreeChunk(g_sfx[i]);
-    if (g_coldboot_sfx) Mix_FreeChunk(g_coldboot_sfx);
-    if (g_gameboot_sfx) Mix_FreeChunk(g_gameboot_sfx);
+    for (int i = 0; i < SND_COUNT; i++) if (g_sfx[i]) pc_free_wav(g_sfx[i]);
+    if (g_coldboot_sfx) pc_free_wav(g_coldboot_sfx);
+    if (g_gameboot_sfx) pc_free_wav(g_gameboot_sfx);
     for (int i = 0; i < 6; i++) if (g_fnt_reg[i]) TTF_CloseFont(g_fnt_reg[i]);
     for (int i = 0; i < 4; i++) if (g_fnt_bold[i]) TTF_CloseFont(g_fnt_bold[i]);
     for (int i = 0; i < 4; i++) if (g_fnt_light[i]) TTF_CloseFont(g_fnt_light[i]);
     if (g_pad) SDL_GameControllerClose(g_pad);
     if (g_curl) curl_easy_cleanup(g_curl);
     curl_global_cleanup();
-    Mix_CloseAudio();
+    if (g_audio_dev) SDL_CloseAudioDevice(g_audio_dev);
     TTF_Quit();
-    IMG_Quit();
     SDL_DestroyRenderer(g_ren);
     SDL_DestroyWindow(g_win);
     SDL_Quit();

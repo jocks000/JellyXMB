@@ -13,7 +13,7 @@ if (-not (Test-Path $bash)) { throw "MSYS2 bash not found at $bash. Set MSYS2_RO
 if (-not (Test-Path $dst)) { New-Item -ItemType Directory -Path $dst -Force | Out-Null }
 
 Set-Location $root
-& $bash -lc 'gcc -O3 -flto -ffunction-sections -fdata-sections -Wall -Wextra -Wno-unused-parameter -Iplatforms/pc-linux/src -Ithird_party/cjson platforms/pc-linux/src/jellyxmb_pc.c third_party/cjson/cJSON.c -o dist/JellyXMB-PC-1080p/JellyXMB-PC-1080p.exe -I/ucrt64/include/SDL2 -Dmain=SDL_main -lmingw32 -lSDL2main -lSDL2 -lSDL2_image -lSDL2_ttf -lSDL2_mixer -lcurl -lm -mwindows -Wl,--gc-sections'
+& $bash -lc 'gcc -O3 -flto -ffunction-sections -fdata-sections -Wall -Wextra -Wno-unused-parameter -Iplatforms/pc-linux/src -Ithird_party/cjson -Ithird_party/stb platforms/pc-linux/src/jellyxmb_pc.c third_party/cjson/cJSON.c -o dist/JellyXMB-PC-1080p/JellyXMB-PC-1080p.exe -I/ucrt64/include/SDL2 -Dmain=SDL_main -lmingw32 -lSDL2main -lSDL2 -lSDL2_ttf -lcurl -lm -mwindows -Wl,--gc-sections'
 if ($LASTEXITCODE -ne 0) { throw "GCC failed with exit code $LASTEXITCODE" }
 
 Copy-Item "$ucrt\mpv.exe" "$dst\mpv.exe" -Force
