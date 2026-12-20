@@ -21,9 +21,12 @@
 #define SCENET_CLOSE_NID     0x29822B4Du
 
 #define VPN_CFG_PATH         "ux0:data/VitaVPN/config.ini"
+#define VPN_TS_KEYS_PATH     "ux0:data/VitaVPN/tailscale_keys.ini"
+#define VPN_TS_PEERS_PATH    "ux0:data/VitaVPN/tailscale_peers.ini"
 #define VPN_LOG_PATH         "ux0:data/VitaVPN/last_tunnel.txt"
 #define MAX_TRACKED_SOCKS    64
 #define MAX_WG_CONNS         4
+#define MAX_TS_PEERS         32
 #define WG_RX_BUF_SZ         16384
 
 #define TCP_FIN 0x01
@@ -62,6 +65,16 @@ typedef struct {
     size_t   rx_tail;
 } WgTcpConn;
 
+typedef struct {
+    uint32_t ts_ip_be;
+    uint8_t  pub[32];
+    uint32_t ep1_ip;
+    uint16_t ep1_port;
+    uint32_t ep2_ip;
+    uint16_t ep2_port;
+    int      is_exit;
+} TsPeer;
+
 static SceUID g_hook_socket  = -1;
 static SceUID g_hook_connect = -1;
 static SceUID g_hook_send    = -1;
@@ -78,11 +91,19 @@ static VpnPluginCfg g_cfg;
 static uint64_t     g_last_cfg_us = 0;
 static uint32_t     g_tunnel_cnt  = 0;
 
+static uint8_t      g_ts_node_priv[32];
+static uint32_t     g_ts_self_ip  = 0;
+static int          g_ts_has_keys = 0;
+static TsPeer       g_ts_peers[MAX_TS_PEERS];
+static int          g_ts_peer_cnt = 0;
+
 static WgSession    g_wg;
 static int          g_wg_udp      = -1;
 static uint64_t     g_wg_hs_us    = 0;
 static uint32_t     g_wg_ep_ip    = 0;
 static uint16_t     g_wg_ep_port  = 0;
+static uint32_t     g_wg_local_ip = 0;
+static uint8_t      g_wg_peer_pub[32];
 static uint16_t     g_wg_next_port = 41000;
 static WgTcpConn    g_wg_conns[MAX_WG_CONNS];
 
@@ -141,6 +162,115 @@ static int parse_int(const char *s) {
     return v;
 }
 
+static int hex_decode(const char *h, uint8_t *out, size_t n) {
+    if (!h || !out) return 0;
+    for (size_t i = 0; i < n; i++) {
+        char c1 = h[2 * i], c2 = h[2 * i + 1];
+        if (!c1 || !c2) return 0;
+        int v1 = (c1 >= '0' && c1 <= '9') ? (c1 - '0') : ((c1 >= 'a' && c1 <= 'f') ? (c1 - 'a' + 10) : ((c1 >= 'A' && c1 <= 'F') ? (c1 - 'A' + 10) : -1));
+        int v2 = (c2 >= '0' && c2 <= '9') ? (c2 - '0') : ((c2 >= 'a' && c2 <= 'f') ? (c2 - 'a' + 10) : ((c2 >= 'A' && c2 <= 'F') ? (c2 - 'A' + 10) : -1));
+        if (v1 < 0 || v2 < 0) return 0;
+        out[i] = (uint8_t)((v1 << 4) | v2);
+    }
+    return 1;
+}
+
+static void parse_ip_port(const char *s, uint32_t *ip_be, uint16_t *port) {
+    *ip_be = 0;
+    *port = 0;
+    if (!s || !*s) return;
+    char ipbuf[32];
+    size_t i = 0;
+    while (s[i] && s[i] != ':' && i + 1 < sizeof(ipbuf)) { ipbuf[i] = s[i]; i++; }
+    ipbuf[i] = '\0';
+    if (s[i] != ':') return;
+    uint32_t ip = 0;
+    int pt = parse_int(s + i + 1);
+    if (pt > 0 && pt <= 65535 && parse_ipv4(ipbuf, &ip)) {
+        *ip_be = ip;
+        *port = (uint16_t)pt;
+    }
+}
+
+static void ts_reload(void) {
+    g_ts_has_keys = 0;
+    g_ts_self_ip = 0;
+    g_ts_peer_cnt = 0;
+
+    SceUID fd = sceIoOpen(VPN_TS_KEYS_PATH, SCE_O_RDONLY, 0);
+    if (fd >= 0) {
+        char buf[512];
+        SceSSize rd = sceIoRead(fd, buf, sizeof(buf) - 1);
+        sceIoClose(fd);
+        if (rd > 0) {
+            buf[rd] = '\0';
+            int got_priv = 0;
+            char *p = buf;
+            while (*p) {
+                char *line = p;
+                while (*p && *p != '\n' && *p != '\r') p++;
+                if (*p) *p++ = '\0';
+                while (*p == '\n' || *p == '\r') p++;
+                char *eq = line;
+                while (*eq && *eq != '=') eq++;
+                if (*eq != '=') continue;
+                *eq = '\0';
+                if (seq(line, "node_priv")) got_priv = hex_decode(eq + 1, g_ts_node_priv, 32);
+                else if (seq(line, "self_ip")) parse_ipv4(eq + 1, &g_ts_self_ip);
+            }
+            if (got_priv && g_ts_self_ip != 0) g_ts_has_keys = 1;
+        }
+    }
+
+    fd = sceIoOpen(VPN_TS_PEERS_PATH, SCE_O_RDONLY, 0);
+    if (fd >= 0) {
+        char buf[4096];
+        SceSSize rd = sceIoRead(fd, buf, sizeof(buf) - 1);
+        sceIoClose(fd);
+        if (rd > 0) {
+            buf[rd] = '\0';
+            char *p = buf;
+            while (*p && g_ts_peer_cnt < MAX_TS_PEERS) {
+                char *line = p;
+                while (*p && *p != '\n' && *p != '\r') p++;
+                if (*p) *p++ = '\0';
+                while (*p == '\n' || *p == '\r') p++;
+                if (line[0] == '\0' || line[0] == '#') continue;
+
+                char *f[7] = { 0, 0, 0, 0, 0, 0, 0 };
+                int fi = 0;
+                f[fi++] = line;
+                for (char *q = line; *q && fi < 7; q++) {
+                    if (*q == '|') { *q = '\0'; f[fi++] = q + 1; }
+                }
+                if (fi < 4) continue;
+                TsPeer *tp = &g_ts_peers[g_ts_peer_cnt];
+                zmem(tp, sizeof(*tp));
+                if (!parse_ipv4(f[0], &tp->ts_ip_be)) continue;
+                if (!hex_decode(f[1], tp->pub, 32)) continue;
+                parse_ip_port(f[2], &tp->ep1_ip, &tp->ep1_port);
+                parse_ip_port(f[3], &tp->ep2_ip, &tp->ep2_port);
+                if (fi >= 6) tp->is_exit = parse_int(f[5]);
+                if (tp->ep1_ip != 0 || tp->ep2_ip != 0) g_ts_peer_cnt++;
+            }
+        }
+    }
+}
+
+static int is_bypass_ip(uint32_t ip_be);
+
+static TsPeer *ts_find_peer(uint32_t dst_ip_be) {
+    for (int i = 0; i < g_ts_peer_cnt; i++) {
+        if (g_ts_peers[i].ts_ip_be == dst_ip_be) return &g_ts_peers[i];
+    }
+    if (!is_bypass_ip(dst_ip_be)) {
+        for (int i = 0; i < g_ts_peer_cnt; i++) {
+            if (g_ts_peers[i].is_exit) return &g_ts_peers[i];
+        }
+    }
+    return NULL;
+}
+
 static void cfg_reload(void) {
     uint64_t now = sceKernelGetProcessTimeWide();
     if (g_last_cfg_us != 0 && (now - g_last_cfg_us) < 2000000ULL) return;
@@ -183,6 +313,7 @@ static void cfg_reload(void) {
         else if (seq(k, "wg_psk")) scpy(g_cfg.wg_psk_b64, sizeof(g_cfg.wg_psk_b64), v);
         else if (seq(k, "wg_address")) parse_ipv4(v, &g_cfg.wg_addr_be);
     }
+    if (g_cfg.mode == 3) ts_reload();
 }
 
 static int is_bypass_ip(uint32_t ip_be) {
@@ -348,27 +479,34 @@ static uint64_t wg_get_unix_sec(void) {
     return 1760000000ULL + (uint64_t)((uint32_t)(sceKernelGetProcessTimeWide() >> 20));
 }
 
-static int wg_send_udp(const uint8_t *buf, size_t len) {
-    if (g_wg_udp < 0) return -1;
+static int wg_send_udp_to(uint32_t ip_be, uint16_t port, const uint8_t *buf, size_t len) {
+    if (g_wg_udp < 0 || ip_be == 0 || port == 0) return -1;
     SceNetSockaddrIn ep;
     zmem(&ep, sizeof(ep));
     ep.sin_len = sizeof(ep);
     ep.sin_family = SCE_NET_AF_INET;
-    ep.sin_port = (uint16_t)(((g_wg_ep_port & 0xFFu) << 8) | ((g_wg_ep_port >> 8) & 0xFFu));
-    ep.sin_addr.s_addr = g_wg_ep_ip;
+    ep.sin_port = (uint16_t)(((port & 0xFFu) << 8) | ((port >> 8) & 0xFFu));
+    ep.sin_addr.s_addr = ip_be;
     return sceNetSendto(g_wg_udp, buf, (unsigned int)len, 0, (const SceNetSockaddr *)&ep, sizeof(ep));
 }
 
-static int wg_ensure_session(void) {
+static int wg_send_udp(const uint8_t *buf, size_t len) {
+    return wg_send_udp_to(g_wg_ep_ip, g_wg_ep_port, buf, len);
+}
+
+static int mem_eq32(const uint8_t a[32], const uint8_t b[32]) {
+    for (int i = 0; i < 32; i++) if (a[i] != b[i]) return 0;
+    return 1;
+}
+
+static int wg_ensure_session_ex(const uint8_t priv[32], const uint8_t pub[32], const uint8_t *psk,
+                                uint32_t local_ip_be, uint32_t ep1_ip, uint16_t ep1_port,
+                                uint32_t ep2_ip, uint16_t ep2_port, int bind_ts_port) {
     uint64_t now = sceKernelGetProcessTimeWide();
-    if (g_wg.established && g_wg_udp >= 0 && g_wg_ep_ip == g_cfg.proxy_ip_be &&
-        g_wg_ep_port == g_cfg.proxy_port && (now - g_wg_hs_us) < 110000000ULL) {
+    if (g_wg.established && g_wg_udp >= 0 && mem_eq32(g_wg_peer_pub, pub) &&
+        g_wg_local_ip == local_ip_be && (now - g_wg_hs_us) < 110000000ULL) {
         return 0;
     }
-    uint8_t priv[32], pub[32], psk[32];
-    if (wg_b64_decode(g_cfg.wg_priv_b64, priv, 32) != 32) return -1;
-    if (wg_b64_decode(g_cfg.wg_pub_b64, pub, 32) != 32) return -1;
-    int has_psk = (g_cfg.wg_psk_b64[0] && wg_b64_decode(g_cfg.wg_psk_b64, psk, 32) == 32);
 
     if (g_wg_udp >= 0) { TAI_CONTINUE(int, g_ref_close, g_wg_udp); g_wg_udp = -1; }
     g_wg_udp = TAI_CONTINUE(int, g_ref_socket, "wg_udp", SCE_NET_AF_INET, SCE_NET_SOCK_DGRAM, 0);
@@ -377,25 +515,50 @@ static int wg_ensure_session(void) {
     sceNetSetsockopt(g_wg_udp, SCE_NET_SOL_SOCKET, SCE_NET_SO_RCVTIMEO, &tmo, sizeof(tmo));
     sceNetSetsockopt(g_wg_udp, SCE_NET_SOL_SOCKET, SCE_NET_SO_SNDTIMEO, &tmo, sizeof(tmo));
 
-    g_wg_ep_ip = g_cfg.proxy_ip_be;
-    g_wg_ep_port = g_cfg.proxy_port;
-    wg_session_init(&g_wg, priv, pub, has_psk ? psk : NULL);
+    if (bind_ts_port) {
+        SceNetSockaddrIn la;
+        zmem(&la, sizeof(la));
+        la.sin_len = sizeof(la);
+        la.sin_family = SCE_NET_AF_INET;
+        la.sin_port = (uint16_t)(((41641u & 0xFFu) << 8) | ((41641u >> 8) & 0xFFu));
+        sceNetBind(g_wg_udp, (const SceNetSockaddr *)&la, sizeof(la));
+    }
+
+    g_wg_local_ip = local_ip_be;
+    sceClibMemcpy(g_wg_peer_pub, pub, 32);
+    wg_session_init(&g_wg, priv, pub, psk);
 
     uint8_t rand32[32], init148[148], resp[256];
     for (int attempt = 0; attempt < 3; attempt++) {
         wg_make_rand32(rand32);
         uint32_t lidx = ((uint32_t)rand32[0] << 24) | ((uint32_t)rand32[1] << 16) | ((uint32_t)rand32[2] << 8) | rand32[3];
         wg_build_initiation(&g_wg, init148, rand32, lidx, wg_get_unix_sec(), ((uint32_t)sceKernelGetProcessTimeWide() & 0xFFFFFu) * 900u);
-        if (wg_send_udp(init148, 148) != 148) continue;
+        int sent_any = 0;
+        if (ep1_ip && ep1_port && wg_send_udp_to(ep1_ip, ep1_port, init148, 148) == 148) sent_any = 1;
+        if (ep2_ip && ep2_port && (ep2_ip != ep1_ip || ep2_port != ep1_port)) {
+            if (wg_send_udp_to(ep2_ip, ep2_port, init148, 148) == 148) sent_any = 1;
+        }
+        if (!sent_any) continue;
         SceNetSockaddrIn from;
         unsigned int flen = sizeof(from);
         int r = sceNetRecvfrom(g_wg_udp, resp, sizeof(resp), 0, (SceNetSockaddr *)&from, &flen);
         if (r == 92 && wg_consume_response(&g_wg, resp) == 0) {
+            g_wg_ep_ip = from.sin_addr.s_addr;
+            g_wg_ep_port = (uint16_t)(((from.sin_port & 0xFFu) << 8) | ((from.sin_port >> 8) & 0xFFu));
             g_wg_hs_us = sceKernelGetProcessTimeWide();
             return 0;
         }
     }
     return -1;
+}
+
+static int wg_ensure_session(void) {
+    uint8_t priv[32], pub[32], psk[32];
+    if (wg_b64_decode(g_cfg.wg_priv_b64, priv, 32) != 32) return -1;
+    if (wg_b64_decode(g_cfg.wg_pub_b64, pub, 32) != 32) return -1;
+    int has_psk = (g_cfg.wg_psk_b64[0] && wg_b64_decode(g_cfg.wg_psk_b64, psk, 32) == 32);
+    return wg_ensure_session_ex(priv, pub, has_psk ? psk : NULL,
+        g_cfg.wg_addr_be, g_cfg.proxy_ip_be, g_cfg.proxy_port, 0, 0, 0);
 }
 
 static WgTcpConn *wg_find_conn(int app_sock) {
@@ -424,7 +587,7 @@ static WgTcpConn *wg_alloc_conn(int app_sock, uint32_t dst_ip_be, uint16_t dst_p
 
 static int wg_send_tcp(WgTcpConn *c, uint8_t flags, const uint8_t *data, size_t len) {
     uint8_t ip_pkt[1440], wg_pkt[1520];
-    size_t ip_len = wg_build_ipv4_tcp(ip_pkt, g_cfg.wg_addr_be, c->dst_ip_be,
+    size_t ip_len = wg_build_ipv4_tcp(ip_pkt, g_wg_local_ip, c->dst_ip_be,
         c->src_port, c->dst_port, c->seq, c->ack, flags, 32768, data, len, ++c->ip_id);
     int wlen = wg_encrypt_transport(&g_wg, wg_pkt, sizeof(wg_pkt), ip_pkt, ip_len);
     if (wlen < 0) return -1;
@@ -500,8 +663,7 @@ static int wg_pump_one(WgTcpConn *want_conn, int *got_synack, int *got_ack) {
     return 0;
 }
 
-static int wg_tcp_connect(int app_sock, uint32_t dst_ip_be, uint16_t dst_port_be) {
-    if (wg_ensure_session() < 0) return -1;
+static int wg_tcp_open_channel(int app_sock, uint32_t dst_ip_be, uint16_t dst_port_be, const char *tag) {
     uint16_t dp = (uint16_t)(((dst_port_be & 0xFFu) << 8) | ((dst_port_be >> 8) & 0xFFu));
     WgTcpConn *c = wg_alloc_conn(app_sock, dst_ip_be, dp);
     if (!c) return -1;
@@ -515,8 +677,21 @@ static int wg_tcp_connect(int app_sock, uint32_t dst_ip_be, uint16_t dst_port_be
         if (!synack) c->seq -= 1;
     }
     if (!synack) { c->in_use = 0; return -1; }
-    log_tunnel("WG", dst_ip_be, dst_port_be);
+    log_tunnel(tag, dst_ip_be, dst_port_be);
     return 0;
+}
+
+static int wg_tcp_connect(int app_sock, uint32_t dst_ip_be, uint16_t dst_port_be) {
+    if (wg_ensure_session() < 0) return -1;
+    return wg_tcp_open_channel(app_sock, dst_ip_be, dst_port_be, "WG");
+}
+
+static int ts_tcp_connect(int app_sock, uint32_t dst_ip_be, uint16_t dst_port_be, const TsPeer *peer) {
+    if (wg_ensure_session_ex(g_ts_node_priv, peer->pub, NULL, g_ts_self_ip,
+                             peer->ep1_ip, peer->ep1_port, peer->ep2_ip, peer->ep2_port, 1) < 0) {
+        return -1;
+    }
+    return wg_tcp_open_channel(app_sock, dst_ip_be, dst_port_be, "TS-WG");
 }
 
 static void track_tcp_add(int s) {
@@ -586,13 +761,28 @@ static int hook_sceNetSocketClose(int s) {
 
 static int hook_sceNetConnect(int s, const SceNetSockaddr *addr, unsigned int addrlen) {
     cfg_reload();
-    if (!g_cfg.enabled || g_cfg.proxy_ip_be == 0 || g_cfg.proxy_port == 0 || !addr || addrlen < sizeof(SceNetSockaddrIn)) {
+    if (!g_cfg.enabled || !addr || addrlen < sizeof(SceNetSockaddrIn)) {
         return TAI_CONTINUE(int, g_ref_connect, s, addr, addrlen);
     }
     if (!track_tcp_has(s)) return TAI_CONTINUE(int, g_ref_connect, s, addr, addrlen);
 
     const SceNetSockaddrIn *dst = (const SceNetSockaddrIn *)addr;
-    if (dst->sin_family != SCE_NET_AF_INET || is_bypass_ip(dst->sin_addr.s_addr)) {
+    if (dst->sin_family != SCE_NET_AF_INET) {
+        return TAI_CONTINUE(int, g_ref_connect, s, addr, addrlen);
+    }
+
+    if (g_cfg.mode == 3) {
+        if (!g_ts_has_keys || g_ts_peer_cnt == 0) {
+            return TAI_CONTINUE(int, g_ref_connect, s, addr, addrlen);
+        }
+        TsPeer *peer = ts_find_peer(dst->sin_addr.s_addr);
+        if (!peer) {
+            return TAI_CONTINUE(int, g_ref_connect, s, addr, addrlen);
+        }
+        return ts_tcp_connect(s, dst->sin_addr.s_addr, dst->sin_port, peer);
+    }
+
+    if (g_cfg.proxy_ip_be == 0 || g_cfg.proxy_port == 0 || is_bypass_ip(dst->sin_addr.s_addr)) {
         return TAI_CONTINUE(int, g_ref_connect, s, addr, addrlen);
     }
 

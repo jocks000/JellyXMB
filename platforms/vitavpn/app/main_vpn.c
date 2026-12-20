@@ -5,6 +5,7 @@
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
 #include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/threadmgr.h>
 #include <psp2/net/net.h>
 #include <psp2/net/netctl.h>
 #include <psp2/power.h>
@@ -20,24 +21,30 @@
 #include <string.h>
 #include <strings.h>
 
+#include "cJSON.h"
 #include "qrcodegen.h"
+#include "ts_core.h"
 #include "wg_core.h"
 
 unsigned int _newlib_heap_size_user = 32 * 1024 * 1024;
 int sceUserMainThreadStackSize = 1 * 1024 * 1024;
 
-#define SCREEN_W        960
-#define SCREEN_H        544
-#define WEB_PORT        8099
-#define VPN_DIR         "ux0:data/VitaVPN"
-#define VPN_CFG_PATH    "ux0:data/VitaVPN/config.ini"
-#define VPN_ACTION_PATH "ux0:data/VitaVPN/action.txt"
-#define PLUGIN_SRC      "app0:/plugin/vitavpn.suprx"
-#define PLUGIN_DST      "ur0:tai/vitavpn.suprx"
-#define SET_PLUGIN_SRC  "app0:/plugin/vitavpn_settings.suprx"
-#define SET_PLUGIN_DST  "ur0:tai/vitavpn_settings.suprx"
-#define TAI_CFG         "ur0:tai/config.txt"
-#define TAI_BAK         "ur0:tai/config.txt.bak"
+#define SCREEN_W         960
+#define SCREEN_H         544
+#define WEB_PORT         8099
+#define VPN_DIR          "ux0:data/VitaVPN"
+#define VPN_CFG_PATH     "ux0:data/VitaVPN/config.ini"
+#define VPN_ACTION_PATH  "ux0:data/VitaVPN/action.txt"
+#define VPN_TS_KEYS_PATH "ux0:data/VitaVPN/tailscale_keys.ini"
+#define VPN_TS_PEERS_PATH "ux0:data/VitaVPN/tailscale_peers.ini"
+#define PLUGIN_SRC       "app0:/plugin/vitavpn.suprx"
+#define PLUGIN_DST       "ur0:tai/vitavpn.suprx"
+#define SET_PLUGIN_SRC   "app0:/plugin/vitavpn_settings.suprx"
+#define SET_PLUGIN_DST   "ur0:tai/vitavpn_settings.suprx"
+#define TAI_CFG          "ur0:tai/config.txt"
+#define TAI_BAK          "ur0:tai/config.txt.bak"
+#define TS_CTRL_KEY_HEX  "7d2792f9c98d753d2042471536801949104c247f95eac770f8fb321595e2173b"
+#define MAX_UI_PEERS     16
 
 typedef struct {
     int  enabled;
@@ -53,14 +60,26 @@ typedef struct {
     char ts_ip[48];
     int  ts_port;
     char ts_user[64];
+    char ts_self_ip[32];
+    int  ts_use_proxy;
     char custom_ip[48];
     int  custom_port;
     char custom_user[64];
     char custom_pass[64];
 } VpnCfg;
 
+typedef struct {
+    char name[40];
+    char ts_ip[24];
+    char pub_hex[65];
+    char ep1[32];
+    char ep2[32];
+    int  derp;
+    int  is_exit;
+} UiTsPeer;
+
 static VpnCfg g_cfg;
-static char   g_status[224] = "Installez VitaVPN puis configurez 1 seule fois via votre telephone (QR Code).";
+static char   g_status[240] = "Installez VitaVPN : Tailscale (Google/GitHub) et ProtonVPN 100% autonomes sur la Vita !";
 static bool   g_err = false;
 static bool   g_installed = false;
 static int    g_screen = 0;
@@ -69,12 +88,26 @@ static int    g_web_sock = -1;
 
 static char   g_vita_ip[32] = "0.0.0.0";
 static char   g_qr_url[128] = "";
-static char   g_wg_info[140] = "En attente d'une config WireGuard (.conf) collee depuis votre telephone";
+static char   g_wg_info[144] = "En attente d'une config WireGuard (.conf) collee depuis votre telephone";
 static int    g_phone_saves = 0;
 
 static uint8_t g_qr_buf[qrcodegen_BUFFER_LEN_MAX];
 static uint8_t g_qr_tmp[qrcodegen_BUFFER_LEN_MAX];
 static bool    g_qr_ready = false;
+
+static uint8_t       g_ts_qr_buf[qrcodegen_BUFFER_LEN_MAX];
+static uint8_t       g_ts_qr_tmp[qrcodegen_BUFFER_LEN_MAX];
+static volatile int  g_ts_qr_ready = 0;
+static volatile int  g_ts_state = 0;
+static volatile int  g_ts_cancel = 0;
+static volatile int  g_ts_running = 0;
+static volatile int  g_ts_sock = -1;
+static SceUID        g_ts_thid = -1;
+static char          g_ts_auth_url[160] = "";
+static char          g_ts_msg[180] = "Appuyez sur TRIANGLE pour connecter Tailscale (Google / GitHub / Apple)";
+static UiTsPeer      g_ts_peers[MAX_UI_PEERS];
+static int           g_ts_peer_cnt = 0;
+static int           g_ts_peer_sel = 0;
 
 static char *trim_ws(char *s) {
     while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n') s++;
@@ -125,6 +158,28 @@ static bool write_text_file(const char *path, const char *txt) {
     return (wr >= 0 && (size_t)wr == n);
 }
 
+static void make_rand32(uint8_t out[32], uint32_t salt) {
+    uint64_t t = sceKernelGetProcessTimeWide();
+    uint32_t seed = (uint32_t)(t ^ (t >> 32) ^ salt ^ (uint32_t)(uintptr_t)out);
+    for (int i = 0; i < 32; i++) {
+        seed = seed * 1664525u + 1013904223u;
+        out[i] = (uint8_t)((seed >> 24) ^ (uint8_t)(t >> (i & 31)));
+    }
+}
+
+static uint64_t get_unix_sec(void) {
+    SceDateTime dt;
+    memset(&dt, 0, sizeof(dt));
+    if (sceRtcGetCurrentClockUtc(&dt) >= 0) {
+        uint32_t y = dt.year, m = dt.month, d = dt.day;
+        if (m <= 2) { y--; m += 12; }
+        uint32_t days = 365u * y + y / 4u - y / 100u + y / 400u + (153u * m - 457u) / 5u + d - 306u;
+        uint32_t ed = (days > 719468u) ? (days - 719468u) : 0u;
+        return (uint64_t)ed * 86400ULL + (uint64_t)dt.hour * 3600ULL + (uint64_t)dt.minute * 60ULL + (uint64_t)dt.second;
+    }
+    return 1760000000ULL;
+}
+
 static void refresh_net_info(void) {
     SceNetCtlInfo info;
     memset(&info, 0, sizeof(info));
@@ -139,7 +194,7 @@ static void refresh_net_info(void) {
 static void cfg_defaults(void) {
     memset(&g_cfg, 0, sizeof(g_cfg));
     g_cfg.enabled = 0;
-    g_cfg.provider = 0;
+    g_cfg.provider = 1;
     g_cfg.bypass_lan = 1;
     g_cfg.installed_vpns = 3;
     snprintf(g_cfg.pv_ip, sizeof(g_cfg.pv_ip), "185.159.157.1");
@@ -147,6 +202,7 @@ static void cfg_defaults(void) {
     snprintf(g_cfg.wg_address, sizeof(g_cfg.wg_address), "10.2.0.2");
     snprintf(g_cfg.ts_ip, sizeof(g_cfg.ts_ip), "192.168.1.100");
     g_cfg.ts_port = 1055;
+    g_cfg.ts_use_proxy = 0;
     snprintf(g_cfg.custom_ip, sizeof(g_cfg.custom_ip), "192.168.1.100");
     g_cfg.custom_port = 1080;
 }
@@ -154,26 +210,58 @@ static void cfg_defaults(void) {
 static void cfg_save(void) {
     sceIoMkdir("ux0:data", 0777);
     sceIoMkdir(VPN_DIR, 0777);
-    int mode = (g_cfg.provider == 0) ? 2 : ((g_cfg.provider == 3) ? 1 : 0);
+    int mode = (g_cfg.provider == 0) ? 2 : ((g_cfg.provider == 1) ? (g_cfg.ts_use_proxy ? 0 : 3) : ((g_cfg.provider == 3) ? 1 : 0));
     const char *sip = (g_cfg.provider == 0) ? g_cfg.pv_ip : ((g_cfg.provider == 1) ? g_cfg.ts_ip : g_cfg.custom_ip);
     int sport = (g_cfg.provider == 0) ? g_cfg.pv_port : ((g_cfg.provider == 1) ? g_cfg.ts_port : g_cfg.custom_port);
     const char *usr = (g_cfg.provider >= 2) ? g_cfg.custom_user : "";
     const char *pwd = (g_cfg.provider >= 2) ? g_cfg.custom_pass : "";
-    const char *pname = (g_cfg.provider == 0) ? "ProtonVPN-WireGuard" : ((g_cfg.provider == 1) ? "Tailscale" : "Custom");
+    const char *pname = (g_cfg.provider == 0) ? "ProtonVPN-WireGuard" : ((g_cfg.provider == 1) ? (g_cfg.ts_use_proxy ? "Tailscale-Proxy" : "Tailscale-Autonome") : "Custom");
 
-    char out[1800];
+    char out[2048];
     snprintf(out, sizeof(out),
         "enabled=%d\nprovider=%d\nmode=%d\nbypass_lan=%d\ninstalled_vpns=%d\n"
         "server_ip=%s\nserver_port=%d\nusername=%s\npassword=%s\n"
         "pv_ip=%s\npv_port=%d\nwg_address=%s\nwg_pubkey=%s\nwg_privkey=%s\nwg_psk=%s\n"
-        "ts_ip=%s\nts_port=%d\nts_user=%s\n"
+        "ts_ip=%s\nts_port=%d\nts_user=%s\nts_self_ip=%s\nts_use_proxy=%d\n"
         "custom_ip=%s\ncustom_port=%d\ncustom_user=%s\ncustom_pass=%s\nprofile_name=%s\n",
         g_cfg.enabled, g_cfg.provider, mode, g_cfg.bypass_lan, g_cfg.installed_vpns,
         sip, sport, usr, pwd,
         g_cfg.pv_ip, g_cfg.pv_port, g_cfg.wg_address, g_cfg.wg_pubkey, g_cfg.wg_privkey, g_cfg.wg_psk,
-        g_cfg.ts_ip, g_cfg.ts_port, g_cfg.ts_user,
+        g_cfg.ts_ip, g_cfg.ts_port, g_cfg.ts_user, g_cfg.ts_self_ip, g_cfg.ts_use_proxy,
         g_cfg.custom_ip, g_cfg.custom_port, g_cfg.custom_user, g_cfg.custom_pass, pname);
     write_text_file(VPN_CFG_PATH, out);
+}
+
+static void load_saved_ts_peers(void) {
+    g_ts_peer_cnt = 0;
+    char *txt = read_text_file(VPN_TS_PEERS_PATH);
+    if (!txt) return;
+    char *p = txt;
+    while (*p && g_ts_peer_cnt < MAX_UI_PEERS) {
+        char *line = p;
+        while (*p && *p != '\n' && *p != '\r') p++;
+        if (*p) *p++ = '\0';
+        while (*p == '\n' || *p == '\r') p++;
+        if (!line[0] || line[0] == '#') continue;
+        char *f[7] = { 0, 0, 0, 0, 0, 0, 0 };
+        int fi = 0;
+        f[fi++] = line;
+        for (char *q = line; *q && fi < 7; q++) {
+            if (*q == '|') { *q = '\0'; f[fi++] = q + 1; }
+        }
+        if (fi < 4) continue;
+        UiTsPeer *u = &g_ts_peers[g_ts_peer_cnt++];
+        memset(u, 0, sizeof(*u));
+        snprintf(u->ts_ip, sizeof(u->ts_ip), "%.23s", f[0]);
+        snprintf(u->pub_hex, sizeof(u->pub_hex), "%.64s", f[1]);
+        snprintf(u->ep1, sizeof(u->ep1), "%.31s", f[2]);
+        snprintf(u->ep2, sizeof(u->ep2), "%.31s", f[3]);
+        if (fi >= 5) u->derp = atoi(f[4]);
+        if (fi >= 6) u->is_exit = atoi(f[5]);
+        if (fi >= 7 && f[6][0]) snprintf(u->name, sizeof(u->name), "%.39s", f[6]);
+        else snprintf(u->name, sizeof(u->name), "peer-%d", g_ts_peer_cnt);
+    }
+    free(txt);
 }
 
 static void cfg_load(void) {
@@ -203,6 +291,8 @@ static void cfg_load(void) {
         else if (strcmp(k, "ts_ip") == 0) snprintf(g_cfg.ts_ip, sizeof(g_cfg.ts_ip), "%.47s", v);
         else if (strcmp(k, "ts_port") == 0) g_cfg.ts_port = atoi(v);
         else if (strcmp(k, "ts_user") == 0) snprintf(g_cfg.ts_user, sizeof(g_cfg.ts_user), "%.63s", v);
+        else if (strcmp(k, "ts_self_ip") == 0) snprintf(g_cfg.ts_self_ip, sizeof(g_cfg.ts_self_ip), "%.31s", v);
+        else if (strcmp(k, "ts_use_proxy") == 0) g_cfg.ts_use_proxy = atoi(v);
         else if (strcmp(k, "custom_ip") == 0) snprintf(g_cfg.custom_ip, sizeof(g_cfg.custom_ip), "%.47s", v);
         else if (strcmp(k, "custom_port") == 0) g_cfg.custom_port = atoi(v);
         else if (strcmp(k, "custom_user") == 0) snprintf(g_cfg.custom_user, sizeof(g_cfg.custom_user), "%.63s", v);
@@ -211,6 +301,12 @@ static void cfg_load(void) {
     free(txt);
     if (g_cfg.wg_privkey[0] && g_cfg.wg_pubkey[0]) {
         snprintf(g_wg_info, sizeof(g_wg_info), "WireGuard pret : %s:%d (tunnel %s) - CARRE pour tester", g_cfg.pv_ip, g_cfg.pv_port, g_cfg.wg_address);
+    }
+    load_saved_ts_peers();
+    if (g_cfg.ts_self_ip[0] && g_ts_peer_cnt > 0) {
+        g_ts_state = 3;
+        snprintf(g_ts_msg, sizeof(g_ts_msg), "Connecte : %s (%s) - %d appareil(s) Tailnet",
+            g_cfg.ts_user[0] ? g_cfg.ts_user : "Tailscale", g_cfg.ts_self_ip, g_ts_peer_cnt);
     }
 }
 
@@ -224,17 +320,522 @@ static void refresh_installed(void) {
     }
 }
 
-static uint64_t get_unix_sec(void) {
-    SceDateTime dt;
-    memset(&dt, 0, sizeof(dt));
-    if (sceRtcGetCurrentClockUtc(&dt) >= 0) {
-        uint32_t y = dt.year, m = dt.month, d = dt.day;
-        if (m <= 2) { y--; m += 12; }
-        uint32_t days = 365u * y + y / 4u - y / 100u + y / 400u + (153u * m - 457u) / 5u + d - 306u;
-        uint32_t ed = (days > 719468u) ? (days - 719468u) : 0u;
-        return (uint64_t)ed * 86400ULL + (uint64_t)dt.hour * 3600ULL + (uint64_t)dt.minute * 60ULL + (uint64_t)dt.second;
+static int resolve_host_ipv4(const char *host, SceNetInAddr *out) {
+    if (sceNetInetPton(SCE_NET_AF_INET, host, out) == 1) return 0;
+    int rid = sceNetResolverCreate("ts_dns", NULL, 0);
+    if (rid < 0) return -1;
+    int r = sceNetResolverStartNtoa(rid, host, out, 0, 0, 0);
+    sceNetResolverDestroy(rid);
+    return (r >= 0) ? 0 : -1;
+}
+
+static int ts_load_or_create_keys(uint8_t mach_priv[32], uint8_t node_priv[32]) {
+    int got_m = 0, got_n = 0;
+    char *txt = read_text_file(VPN_TS_KEYS_PATH);
+    if (txt) {
+        char *p = txt;
+        while (*p) {
+            char *line = p;
+            while (*p && *p != '\n' && *p != '\r') p++;
+            if (*p) *p++ = '\0';
+            while (*p == '\n' || *p == '\r') p++;
+            char *eq = strchr(line, '=');
+            if (!eq) continue;
+            *eq = '\0';
+            if (strcmp(line, "mach_priv") == 0 && ts_hex_decode(eq + 1, mach_priv, 32) == 0) got_m = 1;
+            else if (strcmp(line, "node_priv") == 0 && ts_hex_decode(eq + 1, node_priv, 32) == 0) got_n = 1;
+        }
+        free(txt);
     }
-    return 1760000000ULL;
+    if (!got_m) make_rand32(mach_priv, 0x11223344u);
+    if (!got_n) make_rand32(node_priv, 0x55667788u);
+    if (!got_m || !got_n) {
+        sceIoMkdir("ux0:data", 0777);
+        sceIoMkdir(VPN_DIR, 0777);
+        char mh[65], nh[65], out[320];
+        ts_hex_encode(mh, mach_priv, 32);
+        ts_hex_encode(nh, node_priv, 32);
+        snprintf(out, sizeof(out), "mach_priv=%s\nnode_priv=%s\nself_ip=%s\nlogin=%s\n", mh, nh, g_cfg.ts_self_ip, g_cfg.ts_user);
+        write_text_file(VPN_TS_KEYS_PATH, out);
+    }
+    return 0;
+}
+
+static void ts_save_keys(const uint8_t mach_priv[32], const uint8_t node_priv[32], const char *self_ip, const char *login) {
+    sceIoMkdir("ux0:data", 0777);
+    sceIoMkdir(VPN_DIR, 0777);
+    char mh[65], nh[65], out[360];
+    ts_hex_encode(mh, mach_priv, 32);
+    ts_hex_encode(nh, node_priv, 32);
+    snprintf(out, sizeof(out), "mach_priv=%s\nnode_priv=%s\nself_ip=%s\nlogin=%s\n", mh, nh, self_ip ? self_ip : "", login ? login : "");
+    write_text_file(VPN_TS_KEYS_PATH, out);
+}
+
+static void discover_stun_endpoint(char *out_ep, size_t out_sz) {
+    out_ep[0] = '\0';
+    SceNetInAddr dst;
+    if (resolve_host_ipv4("derp10.tailscale.com", &dst) < 0 &&
+        resolve_host_ipv4("derp1.tailscale.com", &dst) < 0) return;
+
+    int s = sceNetSocket("ts_stun", SCE_NET_AF_INET, SCE_NET_SOCK_DGRAM, 0);
+    if (s < 0) return;
+    int tmo = 800000;
+    sceNetSetsockopt(s, SCE_NET_SOL_SOCKET, SCE_NET_SO_RCVTIMEO, &tmo, sizeof(tmo));
+    SceNetSockaddrIn la;
+    memset(&la, 0, sizeof(la));
+    la.sin_len = sizeof(la);
+    la.sin_family = SCE_NET_AF_INET;
+    la.sin_port = sceNetHtons(41641);
+    sceNetBind(s, (const SceNetSockaddr *)&la, sizeof(la));
+
+    uint8_t req[20] = { 0x00, 0x01, 0x00, 0x00, 0x21, 0x12, 0xA4, 0x42,
+                        0x56, 0x49, 0x54, 0x41, 0x56, 0x50, 0x4E, 0x31, 0x01, 0x02, 0x03, 0x04 };
+    SceNetSockaddrIn sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sin_len = sizeof(sa);
+    sa.sin_family = SCE_NET_AF_INET;
+    sa.sin_port = sceNetHtons(3478);
+    sa.sin_addr = dst;
+    sceNetSendto(s, req, 20, 0, (const SceNetSockaddr *)&sa, sizeof(sa));
+
+    uint8_t resp[256];
+    SceNetSockaddrIn from;
+    unsigned int flen = sizeof(from);
+    int r = sceNetRecvfrom(s, resp, sizeof(resp), 0, (SceNetSockaddr *)&from, &flen);
+    sceNetSocketClose(s);
+    if (r < 28 || resp[0] != 0x01 || resp[1] != 0x01) return;
+
+    int off = 20;
+    while (off + 4 <= r) {
+        uint16_t atype = (uint16_t)(((uint16_t)resp[off] << 8) | resp[off + 1]);
+        uint16_t alen  = (uint16_t)(((uint16_t)resp[off + 2] << 8) | resp[off + 3]);
+        off += 4;
+        if (off + alen > r) break;
+        if (atype == 0x0020 && alen >= 8 && resp[off + 1] == 0x01) {
+            uint16_t xport = (uint16_t)((((uint16_t)resp[off + 2] << 8) | resp[off + 3]) ^ 0x2112u);
+            uint8_t a = resp[off + 4] ^ 0x21u;
+            uint8_t b = resp[off + 5] ^ 0x12u;
+            uint8_t c = resp[off + 6] ^ 0xA4u;
+            uint8_t d = resp[off + 7] ^ 0x42u;
+            snprintf(out_ep, out_sz, "%u.%u.%u.%u:%u", a, b, c, d, xport);
+            return;
+        }
+        off += (alen + 3) & ~3;
+    }
+}
+
+static int vita_ts_read(void *ctx, uint8_t *buf, size_t len) {
+    int s = *(int *)ctx;
+    while (!g_ts_cancel) {
+        int r = sceNetRecv(s, buf, (unsigned int)len, 0);
+        if (r > 0) return r;
+        if (r == 0) return 0;
+        if (r == (int)SCE_NET_ERROR_EAGAIN || r == (int)SCE_NET_ERROR_ETIMEDOUT || r == (int)SCE_NET_ERROR_EINTR) continue;
+        return -1;
+    }
+    return -1;
+}
+
+static int vita_ts_write(void *ctx, const uint8_t *buf, size_t len) {
+    int s = *(int *)ctx;
+    if (g_ts_cancel) return -1;
+    return sceNetSend(s, buf, (unsigned int)len, 0);
+}
+
+static bool is_ipv4_endpoint(const char *ep) {
+    if (!ep || ep[0] == '[') return false;
+    int dots = 0;
+    for (const char *p = ep; *p && *p != ':'; p++) {
+        if (*p == '.') dots++;
+        else if (*p < '0' || *p > '9') return false;
+    }
+    return (dots == 3 && strchr(ep, ':') != NULL);
+}
+
+static bool is_private_ep(const char *ep) {
+    return (strncmp(ep, "192.168.", 8) == 0 || strncmp(ep, "10.", 3) == 0 || strncmp(ep, "172.", 4) == 0);
+}
+
+static void strip_cidr(const char *in, char *out, size_t sz) {
+    snprintf(out, sz, "%s", in ? in : "");
+    char *sl = strchr(out, '/');
+    if (sl) *sl = '\0';
+}
+
+static int parse_and_save_map_response(const char *raw, int raw_len, const uint8_t mach_priv[32], const uint8_t node_priv[32]) {
+    if (!raw || raw_len < 10) return -1;
+    const char *jtxt = raw;
+    if (raw_len > 4 && raw[0] != '{' && raw[4] == '{') jtxt = raw + 4;
+    else {
+        const char *brace = strchr(raw, '{');
+        if (brace) jtxt = brace;
+    }
+
+    cJSON *root = cJSON_Parse(jtxt);
+    if (!root) return -2;
+
+    cJSON *node = cJSON_GetObjectItemCaseSensitive(root, "Node");
+    if (node) {
+        cJSON *addrs = cJSON_GetObjectItemCaseSensitive(node, "Addresses");
+        if (cJSON_IsArray(addrs) && cJSON_GetArraySize(addrs) > 0) {
+            cJSON *a0 = cJSON_GetArrayItem(addrs, 0);
+            if (cJSON_IsString(a0)) strip_cidr(a0->valuestring, g_cfg.ts_self_ip, sizeof(g_cfg.ts_self_ip));
+        }
+    }
+
+    char *pout = (char *)calloc(1, 8192);
+    int pcnt = 0;
+    cJSON *peers = cJSON_GetObjectItemCaseSensitive(root, "Peers");
+    if (pout && cJSON_IsArray(peers)) {
+        int n = cJSON_GetArraySize(peers);
+        for (int i = 0; i < n && pcnt < MAX_UI_PEERS; i++) {
+            cJSON *pr = cJSON_GetArrayItem(peers, i);
+            cJSON *key = cJSON_GetObjectItemCaseSensitive(pr, "Key");
+            cJSON *addrs = cJSON_GetObjectItemCaseSensitive(pr, "Addresses");
+            if (!cJSON_IsString(key) || !cJSON_IsArray(addrs) || cJSON_GetArraySize(addrs) == 0) continue;
+
+            const char *kstr = key->valuestring;
+            if (strncmp(kstr, "nodekey:", 8) == 0) kstr += 8;
+            if (strlen(kstr) < 64) continue;
+
+            char ip4[24] = "";
+            int ac = cJSON_GetArraySize(addrs);
+            for (int a = 0; a < ac; a++) {
+                cJSON *ai = cJSON_GetArrayItem(addrs, a);
+                if (cJSON_IsString(ai) && strchr(ai->valuestring, '.') != NULL) {
+                    strip_cidr(ai->valuestring, ip4, sizeof(ip4));
+                    break;
+                }
+            }
+            if (!ip4[0]) continue;
+
+            char ep_lan[32] = "", ep_wan[32] = "";
+            cJSON *eps = cJSON_GetObjectItemCaseSensitive(pr, "Endpoints");
+            if (cJSON_IsArray(eps)) {
+                int ec = cJSON_GetArraySize(eps);
+                for (int e = 0; e < ec; e++) {
+                    cJSON *ei = cJSON_GetArrayItem(eps, e);
+                    if (!cJSON_IsString(ei) || !is_ipv4_endpoint(ei->valuestring)) continue;
+                    if (is_private_ep(ei->valuestring)) {
+                        if (!ep_lan[0]) snprintf(ep_lan, sizeof(ep_lan), "%.31s", ei->valuestring);
+                    } else {
+                        if (!ep_wan[0]) snprintf(ep_wan, sizeof(ep_wan), "%.31s", ei->valuestring);
+                    }
+                }
+            }
+            const char *ep1 = ep_lan[0] ? ep_lan : ep_wan;
+            const char *ep2 = (ep_lan[0] && ep_wan[0]) ? ep_wan : "";
+
+            int derp = 0;
+            cJSON *dj = cJSON_GetObjectItemCaseSensitive(pr, "DERP");
+            if (cJSON_IsString(dj)) {
+                const char *col = strrchr(dj->valuestring, ':');
+                if (col) derp = atoi(col + 1);
+            }
+
+            int is_exit = 0;
+            cJSON *alw = cJSON_GetObjectItemCaseSensitive(pr, "AllowedIPs");
+            if (cJSON_IsArray(alw)) {
+                int lc = cJSON_GetArraySize(alw);
+                for (int l = 0; l < lc; l++) {
+                    cJSON *li = cJSON_GetArrayItem(alw, l);
+                    if (cJSON_IsString(li) && strcmp(li->valuestring, "0.0.0.0/0") == 0) is_exit = 1;
+                }
+            }
+
+            char hname[40] = "";
+            cJSON *hi = cJSON_GetObjectItemCaseSensitive(pr, "Hostinfo");
+            if (hi) {
+                cJSON *hn = cJSON_GetObjectItemCaseSensitive(hi, "Hostname");
+                if (cJSON_IsString(hn) && hn->valuestring[0]) snprintf(hname, sizeof(hname), "%.39s", hn->valuestring);
+            }
+            if (!hname[0]) {
+                cJSON *nm = cJSON_GetObjectItemCaseSensitive(pr, "Name");
+                if (cJSON_IsString(nm) && nm->valuestring[0]) {
+                    snprintf(hname, sizeof(hname), "%.39s", nm->valuestring);
+                    char *dot = strchr(hname, '.');
+                    if (dot) *dot = '\0';
+                }
+            }
+            if (!hname[0]) snprintf(hname, sizeof(hname), "node-%d", pcnt + 1);
+
+            UiTsPeer *u = &g_ts_peers[pcnt++];
+            memset(u, 0, sizeof(*u));
+            snprintf(u->name, sizeof(u->name), "%.39s", hname);
+            snprintf(u->ts_ip, sizeof(u->ts_ip), "%.23s", ip4);
+            snprintf(u->pub_hex, sizeof(u->pub_hex), "%.64s", kstr);
+            snprintf(u->ep1, sizeof(u->ep1), "%.31s", ep1);
+            snprintf(u->ep2, sizeof(u->ep2), "%.31s", ep2);
+            u->derp = derp;
+            u->is_exit = is_exit;
+
+            char line[220];
+            snprintf(line, sizeof(line), "%s|%s|%s|%s|%d|%d|%s\n", ip4, u->pub_hex, ep1, ep2, derp, is_exit, hname);
+            if (strlen(pout) + strlen(line) + 1 < 8192) strcat(pout, line);
+        }
+        write_text_file(VPN_TS_PEERS_PATH, pout);
+    }
+    if (pout) free(pout);
+    cJSON_Delete(root);
+
+    g_ts_peer_cnt = pcnt;
+    g_ts_peer_sel = 0;
+    ts_save_keys(mach_priv, node_priv, g_cfg.ts_self_ip, g_cfg.ts_user);
+    g_cfg.provider = 1;
+    g_cfg.ts_use_proxy = 0;
+    g_cfg.enabled = 1;
+    cfg_save();
+    return pcnt;
+}
+
+static int ts_auth_thread(SceSize args, void *argp) {
+    (void)args; (void)argp;
+    g_ts_running = 1;
+    g_ts_state = 1;
+    g_ts_qr_ready = 0;
+    g_ts_auth_url[0] = '\0';
+    snprintf(g_ts_msg, sizeof(g_ts_msg), "Connexion chiffree Noise_IK vers controlplane.tailscale.com...");
+
+    uint8_t ctrl_pub[32], mach_priv[32], node_priv[32], node_pub[32], rand32[32], init101[101];
+    ts_hex_decode(TS_CTRL_KEY_HEX, ctrl_pub, 32);
+    ts_load_or_create_keys(mach_priv, node_priv);
+    wg_x25519_base(node_pub, node_priv);
+    make_rand32(rand32, 0x99887766u);
+
+    char stun_ep[40] = "";
+    discover_stun_endpoint(stun_ep, sizeof(stun_ep));
+
+    SceNetInAddr ctrl_ip;
+    if (g_ts_cancel || resolve_host_ipv4("controlplane.tailscale.com", &ctrl_ip) < 0) {
+        if (!g_ts_cancel) { g_ts_state = 4; snprintf(g_ts_msg, sizeof(g_ts_msg), "DNS impossible pour controlplane.tailscale.com (verifiez le Wi-Fi)."); }
+        g_ts_running = 0;
+        return 0;
+    }
+
+    int s = sceNetSocket("ts_ctrl", SCE_NET_AF_INET, SCE_NET_SOCK_STREAM, 0);
+    if (s < 0) { g_ts_state = 4; snprintf(g_ts_msg, sizeof(g_ts_msg), "Erreur creation socket TCP."); g_ts_running = 0; return 0; }
+    g_ts_sock = s;
+    int tmo = 400000;
+    sceNetSetsockopt(s, SCE_NET_SOL_SOCKET, SCE_NET_SO_RCVTIMEO, &tmo, sizeof(tmo));
+    int stmo = 5000000;
+    sceNetSetsockopt(s, SCE_NET_SOL_SOCKET, SCE_NET_SO_SNDTIMEO, &stmo, sizeof(stmo));
+
+    SceNetSockaddrIn sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sin_len = sizeof(sa);
+    sa.sin_family = SCE_NET_AF_INET;
+    sa.sin_port = sceNetHtons(80);
+    sa.sin_addr = ctrl_ip;
+
+    if (sceNetConnect(s, (const SceNetSockaddr *)&sa, sizeof(sa)) < 0) {
+        sceNetSocketClose(s); g_ts_sock = -1;
+        if (!g_ts_cancel) { g_ts_state = 4; snprintf(g_ts_msg, sizeof(g_ts_msg), "Connexion echouee vers controlplane.tailscale.com:80."); }
+        g_ts_running = 0;
+        return 0;
+    }
+
+    TsNoiseConn *nc = (TsNoiseConn *)calloc(1, sizeof(TsNoiseConn));
+    char *resp_buf = (char *)malloc(131072);
+    if (!nc || !resp_buf) {
+        if (nc) free(nc);
+        if (resp_buf) free(resp_buf);
+        sceNetSocketClose(s); g_ts_sock = -1; g_ts_state = 4; g_ts_running = 0;
+        return 0;
+    }
+
+    ts_noise_init_handshake(nc, mach_priv, ctrl_pub, rand32, 109, init101);
+    char init_b64[200];
+    ts_b64_encode(init101, 101, init_b64);
+
+    char upg[512];
+    int ul = snprintf(upg, sizeof(upg),
+        "POST /ts2021 HTTP/1.1\r\nHost: controlplane.tailscale.com\r\n"
+        "Upgrade: tailscale-control-protocol\r\nConnection: upgrade\r\n"
+        "X-Tailscale-Handshake: %s\r\n\r\n", init_b64);
+    sceNetSend(s, upg, (unsigned int)ul, 0);
+
+    char hdr[1024];
+    int hl = 0;
+    while (hl < 1023 && !g_ts_cancel) {
+        int r = vita_ts_read(&s, (uint8_t *)(hdr + hl), 1);
+        if (r <= 0) break;
+        hl++;
+        if (hl >= 4 && memcmp(hdr + hl - 4, "\r\n\r\n", 4) == 0) break;
+    }
+    hdr[hl] = '\0';
+
+    if (g_ts_cancel || strstr(hdr, "101") == NULL ||
+        ts_noise_finish_handshake(nc, vita_ts_read, vita_ts_write, &s) < 0 ||
+        ts_h2_init(nc) < 0) {
+        if (!g_ts_cancel) { g_ts_state = 4; snprintf(g_ts_msg, sizeof(g_ts_msg), "Handshake Noise_IK / HTTP2 refuse par Tailscale."); }
+        free(resp_buf); free(nc); sceNetSocketClose(s); g_ts_sock = -1; g_ts_running = 0;
+        return 0;
+    }
+
+    char node_hex[65];
+    ts_hex_encode(node_hex, node_pub, 32);
+    char jreq[640];
+    snprintf(jreq, sizeof(jreq),
+        "{\"Version\":109,\"NodeKey\":\"nodekey:%s\",\"Hostinfo\":{\"Hostname\":\"psvita\",\"OS\":\"psvita\",\"OSVersion\":\"3.65\"}}",
+        node_hex);
+
+    int hst = 0;
+    int rl = ts_h2_post_json(nc, "unused", "/machine/register", jreq, resp_buf, 16384, &hst);
+    bool authed = false;
+    char auth_url[160] = "";
+
+    if (rl > 0 && hst == 200) {
+        cJSON *rj = cJSON_Parse(resp_buf);
+        if (rj) {
+            cJSON *ma = cJSON_GetObjectItemCaseSensitive(rj, "MachineAuthorized");
+            cJSON *au = cJSON_GetObjectItemCaseSensitive(rj, "AuthURL");
+            cJSON *lg = cJSON_GetObjectItemCaseSensitive(rj, "Login");
+            if (cJSON_IsTrue(ma)) authed = true;
+            if (cJSON_IsString(au) && au->valuestring[0]) snprintf(auth_url, sizeof(auth_url), "%.159s", au->valuestring);
+            if (lg) {
+                cJSON *ln = cJSON_GetObjectItemCaseSensitive(lg, "LoginName");
+                if (cJSON_IsString(ln) && ln->valuestring[0]) snprintf(g_cfg.ts_user, sizeof(g_cfg.ts_user), "%.63s", ln->valuestring);
+            }
+            cJSON_Delete(rj);
+        }
+    }
+
+    if (!authed && auth_url[0] && !g_ts_cancel) {
+        snprintf(g_ts_auth_url, sizeof(g_ts_auth_url), "%.159s", auth_url);
+        bool okq = qrcodegen_encodeText(g_ts_auth_url, g_ts_qr_tmp, g_ts_qr_buf,
+            qrcodegen_Ecc_LOW, qrcodegen_VERSION_MIN, 12, qrcodegen_Mask_AUTO, true);
+        __sync_synchronize();
+        g_ts_qr_ready = okq ? 1 : 0;
+        g_ts_state = 2;
+        snprintf(g_ts_msg, sizeof(g_ts_msg), "Scannez le QR officiel Tailscale et connectez-vous (Google/GitHub/Apple) !");
+
+        snprintf(jreq, sizeof(jreq),
+            "{\"Version\":109,\"NodeKey\":\"nodekey:%s\",\"Followup\":\"%s\",\"Hostinfo\":{\"Hostname\":\"psvita\",\"OS\":\"psvita\",\"OSVersion\":\"3.65\"}}",
+            node_hex, auth_url);
+        rl = ts_h2_post_json(nc, "unused", "/machine/register", jreq, resp_buf, 16384, &hst);
+        if (rl > 0 && hst == 200) {
+            cJSON *rj = cJSON_Parse(resp_buf);
+            if (rj) {
+                cJSON *ma = cJSON_GetObjectItemCaseSensitive(rj, "MachineAuthorized");
+                cJSON *lg = cJSON_GetObjectItemCaseSensitive(rj, "Login");
+                if (cJSON_IsTrue(ma)) authed = true;
+                if (lg) {
+                    cJSON *ln = cJSON_GetObjectItemCaseSensitive(lg, "LoginName");
+                    if (cJSON_IsString(ln) && ln->valuestring[0]) snprintf(g_cfg.ts_user, sizeof(g_cfg.ts_user), "%.63s", ln->valuestring);
+                }
+                cJSON_Delete(rj);
+            }
+        }
+    }
+
+    if (authed && !g_ts_cancel) {
+        snprintf(g_ts_msg, sizeof(g_ts_msg), "Autorise ! Recuperation de votre IP 100.x et de vos appareils Tailnet...");
+        char ep_json[128];
+        if (stun_ep[0]) snprintf(ep_json, sizeof(ep_json), "[\"%s\",\"%s:41641\"]", stun_ep, g_vita_ip);
+        else snprintf(ep_json, sizeof(ep_json), "[\"%s:41641\"]", g_vita_ip);
+
+        snprintf(jreq, sizeof(jreq),
+            "{\"Version\":109,\"NodeKey\":\"nodekey:%s\",\"Stream\":false,\"OmitPeers\":false,\"Compress\":\"\",\"Endpoints\":%s,\"Hostinfo\":{\"Hostname\":\"psvita\",\"OS\":\"psvita\",\"OSVersion\":\"3.65\"}}",
+            node_hex, ep_json);
+
+        rl = ts_h2_post_json(nc, "unused", "/machine/map", jreq, resp_buf, 131072, &hst);
+        int pcnt = (rl > 0 && hst == 200) ? parse_and_save_map_response(resp_buf, rl, mach_priv, node_priv) : -1;
+        if (pcnt >= 0) {
+            g_ts_state = 3;
+            g_err = false;
+            snprintf(g_ts_msg, sizeof(g_ts_msg), "TAILSCALE ACTIF : %s (%s) - %d appareil(s) !",
+                g_cfg.ts_user[0] ? g_cfg.ts_user : "psvita", g_cfg.ts_self_ip, pcnt);
+            snprintf(g_status, sizeof(g_status), "PS Vita enregistree sur Tailscale (%s) ! 100%% autonome, sans PC ni tel !", g_cfg.ts_self_ip);
+        } else {
+            g_ts_state = 4;
+            snprintf(g_ts_msg, sizeof(g_ts_msg), "Connecte, mais erreur /machine/map (HTTP %d, %d B). Reessayez (TRIANGLE).", hst, rl);
+        }
+    } else if (!g_ts_cancel) {
+        g_ts_state = 4;
+        snprintf(g_ts_msg, sizeof(g_ts_msg), "Authentification Tailscale interrompue ou expiree. Appuyez sur TRIANGLE.");
+    }
+
+    free(resp_buf);
+    free(nc);
+    sceNetSocketClose(s);
+    g_ts_sock = -1;
+    g_ts_running = 0;
+    return 0;
+}
+
+static void stop_ts_auth_thread(void) {
+    g_ts_cancel = 1;
+    int s = g_ts_sock;
+    if (s >= 0) { sceNetSocketClose(s); g_ts_sock = -1; }
+    if (g_ts_thid >= 0) {
+        SceUInt tmo = 1200000;
+        sceKernelWaitThreadEnd(g_ts_thid, NULL, &tmo);
+        sceKernelDeleteThread(g_ts_thid);
+        g_ts_thid = -1;
+    }
+    g_ts_running = 0;
+    g_ts_cancel = 0;
+}
+
+static void start_ts_auth_thread(void) {
+    stop_ts_auth_thread();
+    g_ts_cancel = 0;
+    g_ts_thid = sceKernelCreateThread("ts_auth", ts_auth_thread, 0x10000100, 0x40000, 0, 0, NULL);
+    if (g_ts_thid >= 0) sceKernelStartThread(g_ts_thid, 0, NULL);
+}
+
+static void test_ts_peer_handshake(void) {
+    if (g_ts_peer_cnt <= 0 || g_ts_peer_sel < 0 || g_ts_peer_sel >= g_ts_peer_cnt) return;
+    UiTsPeer *pr = &g_ts_peers[g_ts_peer_sel];
+    uint8_t mach_priv[32], node_priv[32], peer_pub[32];
+    ts_load_or_create_keys(mach_priv, node_priv);
+    if (ts_hex_decode(pr->pub_hex, peer_pub, 32) < 0) return;
+
+    const char *eps[2] = { pr->ep1, pr->ep2 };
+    int s = sceNetSocket("ts_wgt", SCE_NET_AF_INET, SCE_NET_SOCK_DGRAM, 0);
+    if (s < 0) return;
+    int tmo = 2000000;
+    sceNetSetsockopt(s, SCE_NET_SOL_SOCKET, SCE_NET_SO_RCVTIMEO, &tmo, sizeof(tmo));
+
+    WgSession wg;
+    wg_session_init(&wg, node_priv, peer_pub, NULL);
+    uint8_t r32[32], init148[148], resp[256];
+    make_rand32(r32, 0xAABBCCDDu);
+    uint64_t t0 = sceKernelGetProcessTimeWide();
+    uint32_t lidx = ((uint32_t)r32[0] << 24) | ((uint32_t)r32[1] << 16) | ((uint32_t)r32[2] << 8) | r32[3];
+    wg_build_initiation(&wg, init148, r32, lidx, get_unix_sec(), ((uint32_t)t0 & 0xFFFFFu) * 900u);
+
+    int sent = 0;
+    for (int i = 0; i < 2; i++) {
+        if (!eps[i][0]) continue;
+        char ipb[32];
+        snprintf(ipb, sizeof(ipb), "%.31s", eps[i]);
+        char *col = strchr(ipb, ':');
+        if (!col) continue;
+        *col = '\0';
+        int pt = atoi(col + 1);
+        SceNetSockaddrIn ep;
+        memset(&ep, 0, sizeof(ep));
+        ep.sin_len = sizeof(ep);
+        ep.sin_family = SCE_NET_AF_INET;
+        ep.sin_port = sceNetHtons((uint16_t)pt);
+        if (sceNetInetPton(SCE_NET_AF_INET, ipb, &ep.sin_addr) == 1) {
+            if (sceNetSendto(s, init148, 148, 0, (const SceNetSockaddr *)&ep, sizeof(ep)) == 148) sent++;
+        }
+    }
+    SceNetSockaddrIn from;
+    unsigned int flen = sizeof(from);
+    int rr = (sent > 0) ? sceNetRecvfrom(s, resp, sizeof(resp), 0, (SceNetSockaddr *)&from, &flen) : -1;
+    uint64_t ms = (sceKernelGetProcessTimeWide() - t0) / 1000ULL;
+    sceNetSocketClose(s);
+
+    if (rr == 92 && wg_consume_response(&wg, resp) == 0) {
+        g_err = false;
+        snprintf(g_status, sizeof(g_status), "DIRECT WIREGUARD OK -> %s (%s) en %llu ms ! 100%% autonome !", pr->name, pr->ts_ip, (unsigned long long)ms);
+    } else {
+        g_err = true;
+        snprintf(g_status, sizeof(g_status), "Pas de reponse UDP directe de %s (%s). Verifiez qu'il est en ligne / meme reseau.", pr->name, pr->ep1[0] ? pr->ep1 : "aucun EP");
+    }
 }
 
 static void test_standalone_wireguard(void) {
@@ -267,8 +868,7 @@ static void test_standalone_wireguard(void) {
     wg_session_init(&wg, priv, pub, has_psk ? psk : NULL);
     uint8_t r32[32], init148[148], resp[256];
     uint64_t t0 = sceKernelGetProcessTimeWide();
-    uint32_t seed = (uint32_t)(t0 ^ 0xA511E9B3u);
-    for (int i = 0; i < 32; i++) { seed = seed * 1664525u + 1013904223u; r32[i] = (uint8_t)(seed >> 24); }
+    make_rand32(r32, 0xA511E9B3u);
     uint32_t lidx = ((uint32_t)r32[0] << 24) | ((uint32_t)r32[1] << 16) | ((uint32_t)r32[2] << 8) | r32[3];
     wg_build_initiation(&wg, init148, r32, lidx, get_unix_sec(), ((uint32_t)t0 & 0xFFFFFu) * 900u);
 
@@ -480,7 +1080,7 @@ static void poll_web_portal(void) {
         ".b1{background:#6d4aff;color:#fff}.b2{background:#1ea87c;color:#fff}.b3{background:#2d8cff;color:#fff}"
         ".ok{background:#12382b;border:1px solid #26c48a;padding:10px;border-radius:9px;font-size:13px;margin-bottom:10px}"
         "</style></head><body>"
-        "<div class='card'><h2>VitaVPN - Configuration 100%% Autonome</h2>"
+        "<div class='card'><h2>VitaVPN - ProtonVPN / WireGuard Autonome</h2>"
         "%s%s%s"
         "<p style='font-size:13px;color:#b8d4f4'>Une fois la config WireGuard collee ci-dessous, votre PS Vita se connecte <b>directement toute seule</b> (sans PC ni telephone) !</p>"
         "<a class='btn b1' href='https://account.protonvpn.com/downloads' target='_blank'>1. Telecharger un .conf WireGuard sur ProtonVPN</a>"
@@ -493,7 +1093,7 @@ static void poll_web_portal(void) {
         "<label>Activer le VPN</label><select name='en'><option value='1'%s>ON (Actif)</option><option value='0'%s>OFF</option></select>"
         "<label>VPN Actif</label><select name='prov'>"
         "<option value='0'%s>ProtonVPN / WireGuard (Autonome)</option>"
-        "<option value='1'%s>Tailscale</option>"
+        "<option value='1'%s>Tailscale (Autonome)</option>"
         "<option value='2'%s>Custom SOCKS5</option><option value='3'%s>Custom HTTP</option></select>"
         "<label>IP Serveur / Endpoint</label><input name='ip' value='%s'>"
         "<label>Port</label><input name='port' value='%d'>"
@@ -515,17 +1115,17 @@ static void poll_web_portal(void) {
     sceNetSocketClose(c);
 }
 
-static void install_with_choice(int provider) {
+static bool install_plugins_core(void) {
     sceIoMkdir("ur0:tai", 0777);
     if (!copy_file_bin(PLUGIN_SRC, PLUGIN_DST) || !copy_file_bin(SET_PLUGIN_SRC, SET_PLUGIN_DST)) {
         g_err = true;
         snprintf(g_status, sizeof(g_status), "Erreur copie ur0:tai/ (activez Unsafe Homebrew dans HENkaku).");
-        return;
+        return false;
     }
     if (file_exists(TAI_CFG) && !file_exists(TAI_BAK)) copy_file_bin(TAI_CFG, TAI_BAK);
     char *txt = read_text_file(TAI_CFG);
     char *out = (char *)calloc(1, (txt ? strlen(txt) : 0) + 512);
-    if (!out) { free(txt); return; }
+    if (!out) { free(txt); return false; }
 
     bool ins_all = false, ins_set = false;
     if (txt) {
@@ -550,18 +1150,23 @@ static void install_with_choice(int provider) {
     if (!ins_set) { if (out[0] && out[strlen(out) - 1] != '\n') strcat(out, "\n"); strcat(out, "*NPXS10015\n" SET_PLUGIN_DST "\n"); }
     bool ok = write_text_file(TAI_CFG, out);
     free(out);
-
-    g_cfg.provider = provider;
-    cfg_save();
     refresh_installed();
-    if (ok && g_installed) {
-        g_err = false;
-        g_screen = 1;
+    return (ok && g_installed);
+}
+
+static void install_with_choice(int provider, int next_screen) {
+    if (!install_plugins_core()) return;
+    g_cfg.provider = provider;
+    if (provider == 1) g_cfg.ts_use_proxy = 0;
+    cfg_save();
+    g_err = false;
+    g_screen = next_screen;
+    if (next_screen == 1) {
         start_web_portal();
         snprintf(g_status, sizeof(g_status), "VitaVPN installe ! Scannez le QR Code 1 fois avec votre tel pour coller votre .conf.");
-    } else {
-        g_err = true;
-        snprintf(g_status, sizeof(g_status), "Erreur lors de l'ecriture dans ur0:tai/config.txt.");
+    } else if (next_screen == 2) {
+        start_ts_auth_thread();
+        snprintf(g_status, sizeof(g_status), "VitaVPN installe ! Connexion directe PS Vita -> Tailscale (Google/GitHub/Apple)...");
     }
 }
 
@@ -593,10 +1198,10 @@ static void uninstall_all(void) {
     snprintf(g_status, sizeof(g_status), "VitaVPN desinstalle de ur0:tai/. Appuyez sur START pour redemarrer.");
 }
 
-static void draw_qr_card(float x, float y, float box_sz) {
+static void draw_qr_card_buf(const uint8_t *qbuf, bool ready, float x, float y, float box_sz) {
     vita2d_draw_rectangle(x, y, box_sz, box_sz, RGBA8(255, 255, 255, 255));
-    if (!g_qr_ready) return;
-    int sz = qrcodegen_getSize(g_qr_buf);
+    if (!ready) return;
+    int sz = qrcodegen_getSize(qbuf);
     float pad = 14.0f;
     float cell = (box_sz - pad * 2.0f) / (float)sz;
     if (cell < 2.0f) cell = 2.0f;
@@ -604,7 +1209,7 @@ static void draw_qr_card(float x, float y, float box_sz) {
     float oy = y + (box_sz - cell * (float)sz) * 0.5f;
     for (int r = 0; r < sz; r++) {
         for (int c = 0; c < sz; c++) {
-            if (qrcodegen_getModule(g_qr_buf, c, r)) {
+            if (qrcodegen_getModule(qbuf, c, r)) {
                 vita2d_draw_rectangle(ox + c * cell, oy + r * cell, cell + 0.35f, cell + 0.35f, RGBA8(10, 14, 24, 255));
             }
         }
@@ -620,9 +1225,9 @@ int main(void) {
     sceAppUtilInit(&app_init, &app_boot);
 
     sceSysmoduleLoadModule(SCE_SYSMODULE_NET);
-    g_net_mem = malloc(512 * 1024);
+    g_net_mem = malloc(1024 * 1024);
     if (g_net_mem) {
-        SceNetInitParam np = { g_net_mem, 512 * 1024, 0 };
+        SceNetInitParam np = { g_net_mem, 1024 * 1024, 0 };
         sceNetInit(&np);
         sceNetCtlInit();
     }
@@ -642,8 +1247,13 @@ int main(void) {
     char *act = read_text_file(VPN_ACTION_PATH);
     if (act) {
         sceIoRemove(VPN_ACTION_PATH);
-        g_screen = 1;
-        start_web_portal();
+        if (strstr(act, "ts_oauth") != NULL) {
+            g_screen = 2;
+            start_ts_auth_thread();
+        } else {
+            g_screen = 1;
+            start_web_portal();
+        }
         free(act);
     }
 
@@ -655,16 +1265,16 @@ int main(void) {
     bool running = true;
 
     const char *titles[5] = {
-        "ProtonVPN / WireGuard  (100% Autonome sur la Vita !)",
-        "Tailscale",
-        "ProtonVPN + Tailscale  (Recommande)",
-        "Configurer via Telephone (Portail QR - 1 seule fois)",
+        "Tailscale  (100% Autonome - Connexion Google / GitHub / Apple)",
+        "ProtonVPN / WireGuard  (100% Autonome sur la Vita)",
+        "Installer ProtonVPN + Tailscale  (Recommande)",
+        "Portail QR ProtonVPN / WireGuard  (coller .conf)",
         "Desinstaller VitaVPN"
     };
     const char *descs[5] = {
+        "Client ts2021 Noise_IK + WireGuard embarque : QR officiel Tailscale, ZERO PC apres login !",
         "Moteur WireGuard natif dans vitavpn.suprx : ZERO PC, ZERO telephone requis apres setup !",
-        "Installe VitaVPN + Parametres -> Reseau -> VPN (profil Tailscale)",
-        "Installe les deux profils pour basculer dans Parametres -> Reseau -> VPN",
+        "Installe les plugins et ouvre la connexion Tailscale (bascule dans Parametres -> Reseau -> VPN)",
         "Ouvre http://<vita>:8099 pour coller votre .conf WireGuard depuis votre tel",
         "Retire vitavpn.suprx et le menu Parametres -> Reseau -> VPN"
     };
@@ -681,18 +1291,27 @@ int main(void) {
             if (pressed & SCE_CTRL_UP)   sel = (sel + kRows - 1) % kRows;
             if (pressed & SCE_CTRL_DOWN) sel = (sel + 1) % kRows;
             if (pressed & SCE_CTRL_CROSS) {
-                if (sel == 0) install_with_choice(0);
-                else if (sel == 1) install_with_choice(1);
-                else if (sel == 2) install_with_choice(0);
+                if (sel == 0) install_with_choice(1, 2);
+                else if (sel == 1) install_with_choice(0, 1);
+                else if (sel == 2) install_with_choice(1, 2);
                 else if (sel == 3) { g_screen = 1; start_web_portal(); }
                 else if (sel == 4) uninstall_all();
             }
             if (pressed & SCE_CTRL_CIRCLE) running = false;
             if (pressed & SCE_CTRL_START) scePowerRequestColdReset();
-        } else {
+        } else if (g_screen == 1) {
             if (pressed & SCE_CTRL_SQUARE) test_standalone_wireguard();
             if (pressed & SCE_CTRL_START) scePowerRequestColdReset();
             if (pressed & SCE_CTRL_CIRCLE) g_screen = 0;
+        } else {
+            if (g_ts_peer_cnt > 0) {
+                if (pressed & SCE_CTRL_UP)   g_ts_peer_sel = (g_ts_peer_sel + g_ts_peer_cnt - 1) % g_ts_peer_cnt;
+                if (pressed & SCE_CTRL_DOWN) g_ts_peer_sel = (g_ts_peer_sel + 1) % g_ts_peer_cnt;
+            }
+            if (pressed & SCE_CTRL_TRIANGLE) start_ts_auth_thread();
+            if (pressed & SCE_CTRL_SQUARE) test_ts_peer_handshake();
+            if (pressed & SCE_CTRL_START) scePowerRequestColdReset();
+            if (pressed & SCE_CTRL_CIRCLE) { stop_ts_auth_thread(); g_screen = 0; }
         }
 
         vita2d_start_drawing();
@@ -707,12 +1326,14 @@ int main(void) {
         vita2d_draw_rectangle(0, 0, SCREEN_W, 72, RGBA8(10, 22, 46, 240));
         vita2d_draw_rectangle(0, 72, SCREEN_W, 2, RGBA8(92, 185, 255, 175));
         if (fnt_bold) {
-            vita2d_font_draw_text(fnt_bold, 32, 40, RGBA8(245, 250, 255, 255), 25,
-                g_screen == 1 ? "VitaVPN  -  Configuration Unique (QR)" : "VitaVPN  -  VPN 100% Autonome PS Vita");
+            const char *hdr_t = (g_screen == 2)
+                ? "VitaVPN  -  Tailscale 100% Autonome (Google / GitHub)"
+                : ((g_screen == 1) ? "VitaVPN  -  ProtonVPN / WireGuard (QR)" : "VitaVPN  -  VPN 100% Autonome PS Vita");
+            vita2d_font_draw_text(fnt_bold, 32, 40, RGBA8(245, 250, 255, 255), 24, hdr_t);
         }
         if (fnt_reg) {
             vita2d_font_draw_text(fnt_reg, 32, 60, RGBA8(165, 205, 245, 235), 14,
-                "WireGuard natif embarque : aucun PC ni telephone necessaire une fois configure !");
+                "Tailscale ts2021 + WireGuard natifs embarques : ZERO PC ni telephone requis apres login !");
             vita2d_font_draw_text(fnt_bold, 740, 44,
                 g_installed ? RGBA8(120, 245, 165, 255) : RGBA8(255, 205, 120, 255), 16,
                 g_installed ? "Statut: INSTALLE" : "Statut: NON INSTALLE");
@@ -730,12 +1351,12 @@ int main(void) {
                 if (fnt_bold) vita2d_font_draw_text(fnt_bold, 52, y + 24, RGBA8(255, 255, 255, 255), 18, titles[i]);
                 if (fnt_reg)  vita2d_font_draw_text(fnt_reg,  52, y + 44, RGBA8(195, 220, 248, 235), 14, descs[i]);
             }
-        } else {
-            draw_qr_card(42.0f, 102.0f, 292.0f);
+        } else if (g_screen == 1) {
+            draw_qr_card_buf(g_qr_buf, g_qr_ready, 42.0f, 102.0f, 292.0f);
             vita2d_draw_rectangle(356, 102, 562, 292, RGBA8(14, 26, 54, 225));
             vita2d_draw_rectangle(356, 102, 562, 4, g_cfg.enabled ? RGBA8(80, 240, 160, 240) : RGBA8(100, 175, 255, 225));
             if (fnt_bold) {
-                vita2d_font_draw_text(fnt_bold, 378, 138, RGBA8(120, 245, 175, 255), 20, "Setup unique depuis votre telephone");
+                vita2d_font_draw_text(fnt_bold, 378, 138, RGBA8(120, 245, 175, 255), 20, "Setup unique ProtonVPN / WireGuard");
                 vita2d_font_draw_text(fnt_bold, 378, 170, RGBA8(155, 220, 255, 255), 17, g_qr_url);
             }
             if (fnt_reg) {
@@ -746,9 +1367,57 @@ int main(void) {
                 vita2d_font_draw_text(fnt_bold, 392, 299, RGBA8(140, 240, 185, 255), 14, g_wg_info);
                 vita2d_font_draw_textf(fnt_reg, 392, 323, RGBA8(185, 215, 248, 240), 13,
                     "VPN: %s (%s) | Imports tel: %d",
-                    g_cfg.provider == 0 ? "ProtonVPN/WireGuard Autonome" : (g_cfg.provider == 1 ? "Tailscale" : "Custom"),
+                    g_cfg.provider == 0 ? "ProtonVPN/WireGuard Autonome" : (g_cfg.provider == 1 ? "Tailscale Autonome" : "Custom"),
                     g_cfg.enabled ? "ON" : "OFF", g_phone_saves);
                 vita2d_font_draw_text(fnt_bold, 378, 368, RGBA8(150, 215, 255, 255), 15, "START : Redemarrer -> Parametres -> Reseau -> VPN");
+            }
+        } else {
+            if (g_ts_state == 2 && g_ts_qr_ready) {
+                draw_qr_card_buf(g_ts_qr_buf, true, 42.0f, 100.0f, 296.0f);
+                vita2d_draw_rectangle(358, 100, 560, 296, RGBA8(14, 26, 54, 225));
+                vita2d_draw_rectangle(358, 100, 560, 4, RGBA8(110, 215, 255, 240));
+                if (fnt_bold) {
+                    vita2d_font_draw_text(fnt_bold, 380, 136, RGBA8(120, 245, 175, 255), 20, "QR Officiel Tailscale (OAuth)");
+                    vita2d_font_draw_text(fnt_bold, 380, 168, RGBA8(155, 220, 255, 255), 15, g_ts_auth_url);
+                }
+                if (fnt_reg) {
+                    vita2d_font_draw_text(fnt_reg, 380, 206, RGBA8(225, 238, 255, 245), 15, "1. Scannez ce QR Code avec votre telephone.");
+                    vita2d_font_draw_text(fnt_reg, 380, 234, RGBA8(225, 238, 255, 245), 15, "2. Choisissez Google, GitHub, Apple ou Microsoft.");
+                    vita2d_font_draw_text(fnt_reg, 380, 262, RGBA8(225, 238, 255, 245), 15, "3. Cliquez 'Connect' : la PS Vita recoit ses peers automatiquement !");
+                    vita2d_font_draw_text(fnt_reg, 380, 298, RGBA8(150, 235, 190, 245), 14, "En attente de validation Tailscale (Followup actif)...");
+                    vita2d_font_draw_text(fnt_reg, 380, 336, RGBA8(185, 215, 248, 230), 14, "Une fois valide, votre telephone n'est PLUS JAMAIS necessaire.");
+                }
+            } else {
+                vita2d_draw_rectangle(32, 96, SCREEN_W - 64, 344, RGBA8(14, 26, 54, 225));
+                vita2d_draw_rectangle(32, 96, SCREEN_W - 64, 4, g_ts_state == 3 ? RGBA8(80, 240, 160, 240) : RGBA8(110, 190, 255, 230));
+                if (fnt_bold) {
+                    vita2d_font_draw_text(fnt_bold, 52, 132,
+                        g_ts_state == 3 ? RGBA8(120, 245, 175, 255) : RGBA8(155, 215, 255, 255), 19, g_ts_msg);
+                }
+                if (fnt_reg && g_ts_peer_cnt > 0) {
+                    vita2d_font_draw_textf(fnt_reg, 52, 160, RGBA8(190, 220, 250, 240), 14,
+                        "Appareils Tailnet synchronises (%d) - D-Pad: choisir, CARRE: tester WireGuard direct, TRIANGLE: re-sync :",
+                        g_ts_peer_cnt);
+                    int max_show = (g_ts_peer_cnt > 7) ? 7 : g_ts_peer_cnt;
+                    int start_i = (g_ts_peer_sel >= max_show) ? (g_ts_peer_sel - max_show + 1) : 0;
+                    for (int k = 0; k < max_show && (start_i + k) < g_ts_peer_cnt; k++) {
+                        int idx = start_i + k;
+                        int ry = 176 + k * 34;
+                        bool actp = (idx == g_ts_peer_sel);
+                        vita2d_draw_rectangle(48, (float)ry, SCREEN_W - 96, 30,
+                            actp ? RGBA8(52, 120, 215, 175) : RGBA8(10, 18, 38, 210));
+                        UiTsPeer *pr = &g_ts_peers[idx];
+                        vita2d_font_draw_textf(fnt_bold, 62, ry + 21, RGBA8(245, 250, 255, 255), 15,
+                            "%s%s  (%s)", pr->name, pr->is_exit ? " [EXIT]" : "", pr->ts_ip);
+                        vita2d_font_draw_textf(fnt_reg, 470, ry + 21, RGBA8(170, 225, 200, 240), 13,
+                            "EP: %s %s", pr->ep1[0] ? pr->ep1 : "DERP", pr->ep2[0] ? pr->ep2 : "");
+                    }
+                } else if (fnt_reg) {
+                    vita2d_font_draw_text(fnt_reg, 52, 176, RGBA8(210, 228, 250, 235), 15,
+                        g_ts_state == 1
+                            ? "Negociation Noise_IK_25519_ChaChaPoly_BLAKE2s + HTTP/2 avec controlplane.tailscale.com..."
+                            : "Appuyez sur TRIANGLE pour lancer la connexion Google / GitHub / Apple.");
+                }
             }
         }
 
@@ -759,16 +1428,19 @@ int main(void) {
 
         vita2d_draw_rectangle(0, SCREEN_H - 36, SCREEN_W, 36, RGBA8(0, 0, 0, 195));
         if (fnt_reg) {
-            vita2d_font_draw_text(fnt_reg, 32, SCREEN_H - 12, RGBA8(225, 238, 255, 245), 15,
-                g_screen == 1
+            const char *ftr = (g_screen == 2)
+                ? "TRIANGLE: Connecter / Sync Tailscale    CARRE: Test WireGuard    START: Redemarrer    O: Retour"
+                : ((g_screen == 1)
                     ? "CARRE: Tester Handshake WireGuard (Autonome)    START: Redemarrer    O: Retour"
-                    : "D-Pad: Choisir    X: Installer / Portail QR    START: Redemarrer    O: Quitter");
+                    : "D-Pad: Choisir    X: Installer / Configurer    START: Redemarrer    O: Quitter");
+            vita2d_font_draw_text(fnt_reg, 32, SCREEN_H - 12, RGBA8(225, 238, 255, 245), 15, ftr);
         }
 
         vita2d_end_drawing();
         vita2d_swap_buffers();
     }
 
+    stop_ts_auth_thread();
     stop_web_portal();
     vita2d_wait_rendering_done();
     sceDisplayWaitVblankStart();

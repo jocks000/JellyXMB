@@ -27,6 +27,9 @@ int  wg_b64_decode(const char *src, uint8_t *dst, size_t dst_sz);
 void wg_x25519(uint8_t out[32], const uint8_t scalar[32], const uint8_t point[32]);
 void wg_x25519_base(uint8_t out[32], const uint8_t scalar[32]);
 void wg_blake2s(uint8_t *out, size_t outlen, const uint8_t *key, size_t keylen, const uint8_t *in, size_t inlen);
+void wg_hkdf2(uint8_t t1[32], uint8_t t2[32], const uint8_t key[32], const uint8_t *in, size_t inlen);
+void wg_aead_encrypt_n12(uint8_t *out, const uint8_t *pt, size_t pt_len, const uint8_t *aad, size_t aad_len, const uint8_t key[32], const uint8_t n12[12]);
+int  wg_aead_decrypt_n12(uint8_t *out, const uint8_t *ct, size_t ct_len, const uint8_t *aad, size_t aad_len, const uint8_t key[32], const uint8_t n12[12]);
 void wg_aead_encrypt(uint8_t *out, const uint8_t *pt, size_t pt_len, const uint8_t *aad, size_t aad_len, const uint8_t key[32], uint64_t nonce);
 int  wg_aead_decrypt(uint8_t *out, const uint8_t *ct, size_t ct_len, const uint8_t *aad, size_t aad_len, const uint8_t key[32], uint64_t nonce);
 

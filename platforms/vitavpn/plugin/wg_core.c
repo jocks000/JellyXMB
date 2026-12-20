@@ -325,6 +325,10 @@ static void wg_kdf3(uint8_t t1[32], uint8_t t2[32], uint8_t t3[32], const uint8_
     wg_hmac(t3, t0, 32, b, 33);
 }
 
+void wg_hkdf2(uint8_t t1[32], uint8_t t2[32], const uint8_t key[32], const uint8_t *in, size_t inlen) {
+    wg_kdf2(t1, t2, key, in, inlen);
+}
+
 static void chacha20_block(uint8_t out[64], const uint8_t key[32], uint32_t counter, const uint8_t nonce12[12]) {
     uint32_t st[16], x[16];
     st[0] = 0x61707865u; st[1] = 0x3320646Eu; st[2] = 0x79622D32u; st[3] = 0x6B206574u;
@@ -471,26 +475,35 @@ static void poly_mac_aead(uint8_t tag[16], const uint8_t key[32], const uint8_t 
     poly_final(&p, tag);
 }
 
-void wg_aead_encrypt(uint8_t *out, const uint8_t *pt, size_t pt_len, const uint8_t *aad, size_t aad_len, const uint8_t key[32], uint64_t nonce) {
-    uint8_t n12[12];
-    zmem(n12, 4);
-    st64_le(n12 + 4, nonce);
+void wg_aead_encrypt_n12(uint8_t *out, const uint8_t *pt, size_t pt_len, const uint8_t *aad, size_t aad_len, const uint8_t key[32], const uint8_t n12[12]) {
     if (pt && pt_len) chacha20_xor(out, pt, pt_len, key, 1, n12);
     poly_mac_aead(out + pt_len, key, n12, aad, aad_len, out, pt_len);
 }
 
-int wg_aead_decrypt(uint8_t *out, const uint8_t *ct, size_t ct_len, const uint8_t *aad, size_t aad_len, const uint8_t key[32], uint64_t nonce) {
+int wg_aead_decrypt_n12(uint8_t *out, const uint8_t *ct, size_t ct_len, const uint8_t *aad, size_t aad_len, const uint8_t key[32], const uint8_t n12[12]) {
     if (ct_len < 16) return -1;
     size_t pt_len = ct_len - 16;
-    uint8_t n12[12], tag[16];
-    zmem(n12, 4);
-    st64_le(n12 + 4, nonce);
+    uint8_t tag[16];
     poly_mac_aead(tag, key, n12, aad, aad_len, ct, pt_len);
     uint8_t diff = 0;
     for (int i = 0; i < 16; i++) diff |= (tag[i] ^ ct[pt_len + i]);
     if (diff != 0) return -1;
     if (out && pt_len) chacha20_xor(out, ct, pt_len, key, 1, n12);
     return (int)pt_len;
+}
+
+void wg_aead_encrypt(uint8_t *out, const uint8_t *pt, size_t pt_len, const uint8_t *aad, size_t aad_len, const uint8_t key[32], uint64_t nonce) {
+    uint8_t n12[12];
+    zmem(n12, 4);
+    st64_le(n12 + 4, nonce);
+    wg_aead_encrypt_n12(out, pt, pt_len, aad, aad_len, key, n12);
+}
+
+int wg_aead_decrypt(uint8_t *out, const uint8_t *ct, size_t ct_len, const uint8_t *aad, size_t aad_len, const uint8_t key[32], uint64_t nonce) {
+    uint8_t n12[12];
+    zmem(n12, 4);
+    st64_le(n12 + 4, nonce);
+    return wg_aead_decrypt_n12(out, ct, ct_len, aad, aad_len, key, n12);
 }
 
 static void mix_hash(uint8_t h[32], const uint8_t *data, size_t len) {
