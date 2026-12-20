@@ -85,7 +85,7 @@ typedef struct {
 } UiTsPeer;
 
 static VpnCfg g_cfg;
-static char   g_status[240] = "Installez VitaVPN : Tailscale (Google/GitHub) et ProtonVPN 100% autonomes sur la Vita !";
+static char   g_status[240] = "";
 static bool   g_err = false;
 static bool   g_installed = false;
 static int    g_screen = 0;
@@ -94,7 +94,7 @@ static int    g_web_sock = -1;
 
 static char   g_vita_ip[32] = "0.0.0.0";
 static char   g_qr_url[128] = "";
-static char   g_wg_info[144] = "En attente d'une config WireGuard (.conf) collee depuis votre telephone";
+static char   g_wg_info[144] = "";
 static int    g_phone_saves = 0;
 
 static uint8_t g_qr_buf[qrcodegen_BUFFER_LEN_MAX];
@@ -111,10 +111,37 @@ static volatile int  g_ts_sock = -1;
 static volatile int  g_ts_max_wait_iters = 0;
 static SceUID        g_ts_thid = -1;
 static char          g_ts_auth_url[160] = "";
-static char          g_ts_msg[180] = "Appuyez sur TRIANGLE pour connecter Tailscale (Google / GitHub / Apple)";
+static char          g_ts_msg[180] = "";
 static UiTsPeer      g_ts_peers[MAX_UI_PEERS];
 static int           g_ts_peer_cnt = 0;
 static int           g_ts_peer_sel = 0;
+
+static const char *tr4(const char *en, const char *fr, const char *pt, const char *es) {
+    switch (vvpn_i18n_get_lang()) {
+        case VVPN_LANG_FR: return fr;
+        case VVPN_LANG_PT: return pt;
+        case VVPN_LANG_ES: return es;
+        default:           return en;
+    }
+}
+
+static void init_default_ui_strings(void) {
+    snprintf(g_status, sizeof(g_status), "%s", tr4(
+        "Install VitaVPN: 100% standalone Tailscale (Google/GitHub) & ProtonVPN on PS Vita!",
+        "Installez VitaVPN : Tailscale (Google/GitHub) et ProtonVPN 100% autonomes sur la Vita !",
+        "Instale VitaVPN: Tailscale (Google/GitHub) e ProtonVPN 100% autonomos na PS Vita!",
+        "Instala VitaVPN: Tailscale (Google/GitHub) y ProtonVPN 100% autonomos en PS Vita!"));
+    snprintf(g_wg_info, sizeof(g_wg_info), "%s", tr4(
+        "Waiting for WireGuard (.conf) pasted from your phone",
+        "En attente d'une config WireGuard (.conf) collee depuis votre telephone",
+        "A aguardar configuracao WireGuard (.conf) enviada do telemovel",
+        "Esperando configuracion WireGuard (.conf) pegada desde tu movil"));
+    snprintf(g_ts_msg, sizeof(g_ts_msg), "%s", tr4(
+        "Press TRIANGLE to sign in to Tailscale (Google / GitHub / Apple)",
+        "Appuyez sur TRIANGLE pour connecter Tailscale (Google / GitHub / Apple)",
+        "Prima TRIANGULO para entrar no Tailscale (Google / GitHub / Apple)",
+        "Pulsa TRIANGULO para iniciar Tailscale (Google / GitHub / Apple)"));
+}
 
 static char *trim_ws(char *s) {
     while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n') s++;
@@ -319,7 +346,11 @@ static void cfg_load(void) {
     load_saved_ts_peers();
     if (g_cfg.ts_self_ip[0] && g_ts_peer_cnt > 0) {
         g_ts_state = 3;
-        snprintf(g_ts_msg, sizeof(g_ts_msg), "Connecte : %s (%s) - %d appareil(s) Tailnet",
+        snprintf(g_ts_msg, sizeof(g_ts_msg), tr4(
+            "Connected: %s (%s) - %d Tailnet device(s)",
+            "Connecte : %s (%s) - %d appareil(s) Tailnet",
+            "Ligado: %s (%s) - %d dispositivo(s) Tailnet",
+            "Conectado: %s (%s) - %d dispositivo(s) Tailnet"),
             g_cfg.ts_user[0] ? g_cfg.ts_user : "Tailscale", g_cfg.ts_self_ip, g_ts_peer_cnt);
     }
 }
@@ -641,7 +672,11 @@ static int ts_auth_thread(SceSize args, void *argp) {
     g_ts_qr_ready = 0;
     g_ts_max_wait_iters = 20;
     g_ts_auth_url[0] = '\0';
-    snprintf(g_ts_msg, sizeof(g_ts_msg), "Connexion chiffree Noise_IK vers controlplane.tailscale.com...");
+    snprintf(g_ts_msg, sizeof(g_ts_msg), "%s", tr4(
+        "Encrypted Noise_IK connection to controlplane.tailscale.com...",
+        "Connexion chiffree Noise_IK vers controlplane.tailscale.com...",
+        "Ligacao cifrada Noise_IK para controlplane.tailscale.com...",
+        "Conexion cifrada Noise_IK hacia controlplane.tailscale.com..."));
 
     uint8_t ctrl_pub[32], mach_priv[32], node_priv[32], node_pub[32], rand32[32], init101[101];
     ts_hex_decode(TS_CTRL_KEY_HEX, ctrl_pub, 32);
@@ -756,7 +791,11 @@ static int ts_auth_thread(SceSize args, void *argp) {
         __sync_synchronize();
         g_ts_qr_ready = okq ? 1 : 0;
         g_ts_state = 2;
-        snprintf(g_ts_msg, sizeof(g_ts_msg), "Scannez le QR officiel Tailscale et connectez-vous (Google/GitHub/Apple) !");
+        snprintf(g_ts_msg, sizeof(g_ts_msg), "%s", tr4(
+            "Scan the official Tailscale QR and sign in (Google/GitHub/Apple)!",
+            "Scannez le QR officiel Tailscale et connectez-vous (Google/GitHub/Apple) !",
+            "Leia o QR oficial Tailscale e inicie sessao (Google/GitHub/Apple)!",
+            "Escanea el QR oficial de Tailscale e inicia sesion (Google/GitHub/Apple)!"));
 
         snprintf(jreq, sizeof(jreq),
             "{\"Version\":109,\"NodeKey\":\"nodekey:%s\",\"Followup\":\"%s\",\"Hostinfo\":{\"Hostname\":\"psvita\",\"OS\":\"psvita\",\"OSVersion\":\"3.65\"}}",
@@ -780,7 +819,11 @@ static int ts_auth_thread(SceSize args, void *argp) {
     }
 
     if (authed && !g_ts_cancel) {
-        snprintf(g_ts_msg, sizeof(g_ts_msg), "Autorise ! Recuperation de votre IP 100.x et de vos appareils Tailnet...");
+        snprintf(g_ts_msg, sizeof(g_ts_msg), "%s", tr4(
+            "Authorized! Fetching your 100.x IP and Tailnet devices...",
+            "Autorise ! Recuperation de votre IP 100.x et de vos appareils Tailnet...",
+            "Autorizado! A obter o seu IP 100.x e dispositivos Tailnet...",
+            "Autorizado! Obteniendo tu IP 100.x y dispositivos Tailnet..."));
         char ep_json[128];
         if (stun_ep[0]) snprintf(ep_json, sizeof(ep_json), "[\"%s\",\"%s:41641\"]", stun_ep, g_vita_ip);
         else snprintf(ep_json, sizeof(ep_json), "[\"%s:41641\"]", g_vita_ip);
@@ -812,9 +855,17 @@ static int ts_auth_thread(SceSize args, void *argp) {
 
             g_ts_state = 3;
             g_err = false;
-            snprintf(g_ts_msg, sizeof(g_ts_msg), "TAILSCALE ACTIF : %s (%s) - %d appareil(s) !",
+            snprintf(g_ts_msg, sizeof(g_ts_msg), tr4(
+                "TAILSCALE ACTIVE: %s (%s) - %d device(s)!",
+                "TAILSCALE ACTIF : %s (%s) - %d appareil(s) !",
+                "TAILSCALE ATIVO: %s (%s) - %d dispositivo(s)!",
+                "TAILSCALE ACTIVO: %s (%s) - %d dispositivo(s)!"),
                 g_cfg.ts_user[0] ? g_cfg.ts_user : "psvita", g_cfg.ts_self_ip, pcnt);
-            snprintf(g_status, sizeof(g_status), "PS Vita enregistree sur Tailscale (%s) ! 100%% autonome, sans PC ni tel !", g_cfg.ts_self_ip);
+            snprintf(g_status, sizeof(g_status), tr4(
+                "PS Vita registered on Tailscale (%s)! 100%% standalone, no PC or phone!",
+                "PS Vita enregistree sur Tailscale (%s) ! 100%% autonome, sans PC ni tel !",
+                "PS Vita registada no Tailscale (%s)! 100%% autonoma, sem PC nem telemovel!",
+                "PS Vita registrada en Tailscale (%s)! 100%% autonoma, sin PC ni movil!"), g_cfg.ts_self_ip);
         } else {
             g_ts_state = 4;
             char md[32];
@@ -905,7 +956,11 @@ static void test_ts_peer_handshake(void) {
     if (rr == 92 && wg_consume_response(&wg, resp) == 0) {
         uint64_t ms = (sceKernelGetProcessTimeWide() - t0) / 1000ULL;
         g_err = false;
-        snprintf(g_status, sizeof(g_status), "DIRECT WIREGUARD OK -> %s (%s) en %llu ms ! 100%% autonome !", pr->name, pr->ts_ip, (unsigned long long)ms);
+        snprintf(g_status, sizeof(g_status), tr4(
+            "DIRECT WIREGUARD OK -> %s (%s) in %llu ms! 100%% standalone!",
+            "DIRECT WIREGUARD OK -> %s (%s) en %llu ms ! 100%% autonome !",
+            "DIRECT WIREGUARD OK -> %s (%s) em %llu ms! 100%% autonomo!",
+            "DIRECT WIREGUARD OK -> %s (%s) en %llu ms! 100%% autonomo!"), pr->name, pr->ts_ip, (unsigned long long)ms);
         return;
     }
 
@@ -943,7 +998,11 @@ static void test_ts_peer_handshake(void) {
                                     uint64_t ms = (sceKernelGetProcessTimeWide() - t0) / 1000ULL;
                                     free(dc); sceNetSocketClose(ds);
                                     g_err = false;
-                                    snprintf(g_status, sizeof(g_status), "WIREGUARD OVER DERP OK (%s) -> %s (%s) en %llu ms !", dhost, pr->name, pr->ts_ip, (unsigned long long)ms);
+                                    snprintf(g_status, sizeof(g_status), tr4(
+                                        "WIREGUARD OVER DERP OK (%s) -> %s (%s) in %llu ms!",
+                                        "WIREGUARD OVER DERP OK (%s) -> %s (%s) en %llu ms !",
+                                        "WIREGUARD OVER DERP OK (%s) -> %s (%s) em %llu ms!",
+                                        "WIREGUARD OVER DERP OK (%s) -> %s (%s) en %llu ms!"), dhost, pr->name, pr->ts_ip, (unsigned long long)ms);
                                     return;
                                 }
                                 if (step_rx < 0) break;
@@ -1009,8 +1068,16 @@ static void test_standalone_wireguard(void) {
         g_cfg.provider = 0;
         cfg_save();
         g_err = false;
-        snprintf(g_wg_info, sizeof(g_wg_info), "HANDSHAKE WIREGUARD OK (%llu ms) -> %s:%d (100%% autonome !)", (unsigned long long)ms, g_cfg.pv_ip, g_cfg.pv_port);
-        snprintf(g_status, sizeof(g_status), "ProtonVPN / WireGuard connecte directement sans PC ni tel (%llu ms) !", (unsigned long long)ms);
+        snprintf(g_wg_info, sizeof(g_wg_info), tr4(
+            "WIREGUARD HANDSHAKE OK (%llu ms) -> %s:%d (100%% standalone!)",
+            "HANDSHAKE WIREGUARD OK (%llu ms) -> %s:%d (100%% autonome !)",
+            "HANDSHAKE WIREGUARD OK (%llu ms) -> %s:%d (100%% autonomo!)",
+            "HANDSHAKE WIREGUARD OK (%llu ms) -> %s:%d (100%% autonomo!)"), (unsigned long long)ms, g_cfg.pv_ip, g_cfg.pv_port);
+        snprintf(g_status, sizeof(g_status), tr4(
+            "ProtonVPN / WireGuard connected directly without PC or phone (%llu ms)!",
+            "ProtonVPN / WireGuard connecte directement sans PC ni tel (%llu ms) !",
+            "ProtonVPN / WireGuard ligado diretamente sem PC nem telemovel (%llu ms)!",
+            "ProtonVPN / WireGuard conectado directo sin PC ni movil (%llu ms)!"), (unsigned long long)ms);
     } else {
         g_err = true;
         char det[64];
@@ -1160,11 +1227,27 @@ static void poll_web_portal(void) {
             g_cfg.enabled = 1;
             cfg_save();
             g_phone_saves++;
-            snprintf(g_wg_info, sizeof(g_wg_info), "WireGuard importe : %s:%d (tunnel %s) - CARRE pour tester !", g_cfg.pv_ip, g_cfg.pv_port, g_cfg.wg_address);
-            snprintf(g_status, sizeof(g_status), "Config ProtonVPN/WireGuard recue ! Votre Vita est maintenant 100%% autonome !");
-            snprintf(msg_banner, sizeof(msg_banner), "Config WireGuard installee (%s:%d) ! Vous pouvez fermer votre telephone.", g_cfg.pv_ip, g_cfg.pv_port);
+            snprintf(g_wg_info, sizeof(g_wg_info), tr4(
+                "WireGuard imported: %s:%d (tunnel %s) - Press SQUARE to test!",
+                "WireGuard importe : %s:%d (tunnel %s) - CARRE pour tester !",
+                "WireGuard importado: %s:%d (tunel %s) - QUADRADO para testar!",
+                "WireGuard importado: %s:%d (tunel %s) - CUADRADO para probar!"), g_cfg.pv_ip, g_cfg.pv_port, g_cfg.wg_address);
+            snprintf(g_status, sizeof(g_status), "%s", tr4(
+                "ProtonVPN/WireGuard config received! Your PS Vita is now 100% standalone!",
+                "Config ProtonVPN/WireGuard recue ! Votre Vita est maintenant 100% autonome !",
+                "Config ProtonVPN/WireGuard recebida! A PS Vita e agora 100% autonoma!",
+                "Config ProtonVPN/WireGuard recibida! Tu PS Vita es ahora 100% autonoma!"));
+            snprintf(msg_banner, sizeof(msg_banner), tr4(
+                "WireGuard config installed (%s:%d)! You can close your phone now.",
+                "Config WireGuard installee (%s:%d) ! Vous pouvez fermer votre telephone.",
+                "Config WireGuard instalada (%s:%d)! Ja pode fechar o telemovel.",
+                "Config WireGuard instalada (%s:%d)! Ya puedes cerrar el movil."), g_cfg.pv_ip, g_cfg.pv_port);
         } else {
-            snprintf(msg_banner, sizeof(msg_banner), "Erreur: le texte doit contenir PrivateKey, PublicKey et Endpoint.");
+            snprintf(msg_banner, sizeof(msg_banner), "%s", tr4(
+                "Error: text must contain PrivateKey, PublicKey and Endpoint.",
+                "Erreur: le texte doit contenir PrivateKey, PublicKey et Endpoint.",
+                "Erro: o texto deve conter PrivateKey, PublicKey e Endpoint.",
+                "Error: el texto debe contener PrivateKey, PublicKey y Endpoint."));
         }
     } else if (strncmp(req, "GET /save?", 10) == 0) {
         char *sp = strchr(req + 10, ' ');
@@ -1191,10 +1274,14 @@ static void poll_web_portal(void) {
         }
         cfg_save();
         g_phone_saves++;
-        snprintf(msg_banner, sizeof(msg_banner), "Reglages sauvegardes sur la PS Vita !");
+        snprintf(msg_banner, sizeof(msg_banner), "%s", tr4(
+            "Settings saved on PS Vita!",
+            "Reglages sauvegardes sur la PS Vita !",
+            "Definicoes guardadas na PS Vita!",
+            "Ajustes guardados en PS Vita!"));
     }
 
-    char html[3800];
+    char html[4096];
     int hl = snprintf(html, sizeof(html),
         "<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
         "<title>VitaVPN Setup</title><style>"
@@ -1207,32 +1294,51 @@ static void poll_web_portal(void) {
         ".b1{background:#6d4aff;color:#fff}.b2{background:#1ea87c;color:#fff}.b3{background:#2d8cff;color:#fff}"
         ".ok{background:#12382b;border:1px solid #26c48a;padding:10px;border-radius:9px;font-size:13px;margin-bottom:10px}"
         "</style></head><body>"
-        "<div class='card'><h2>VitaVPN - ProtonVPN / WireGuard Autonome</h2>"
+        "<div class='card'><h2>%s</h2>"
         "%s%s%s"
-        "<p style='font-size:13px;color:#b8d4f4'>Une fois la config WireGuard collee ci-dessous, votre PS Vita se connecte <b>directement toute seule</b> (sans PC ni telephone) !</p>"
-        "<a class='btn b1' href='https://account.protonvpn.com/downloads' target='_blank'>1. Telecharger un .conf WireGuard sur ProtonVPN</a>"
+        "<p style='font-size:13px;color:#b8d4f4'>%s</p>"
+        "<a class='btn b1' href='https://account.protonvpn.com/downloads' target='_blank'>%s</a>"
         "<form method='POST' action='/importwg'>"
-        "<label>2. Collez le contenu du fichier .conf ProtonVPN / WireGuard :</label>"
+        "<label>%s</label>"
         "<textarea name='conf' placeholder='[Interface]\nPrivateKey = ...\nAddress = 10.2.0.2/32\n\n[Peer]\nPublicKey = ...\nEndpoint = 185.x.x.x:51820'></textarea>"
-        "<button class='btn b2' type='submit'>3. Installer sur la PS Vita (100%% Autonome)</button>"
+        "<button class='btn b2' type='submit'>%s</button>"
         "</form></div>"
-        "<div class='card'><h2>Reglages Rapides</h2><form method='GET' action='/save'>"
-        "<label>Activer le VPN</label><select name='en'><option value='1'%s>ON (Actif)</option><option value='0'%s>OFF</option></select>"
-        "<label>VPN Actif</label><select name='prov'>"
-        "<option value='0'%s>ProtonVPN / WireGuard (Autonome)</option>"
-        "<option value='1'%s>Tailscale (Autonome)</option>"
+        "<div class='card'><h2>%s</h2><form method='GET' action='/save'>"
+        "<label>%s</label><select name='en'><option value='1'%s>ON</option><option value='0'%s>OFF</option></select>"
+        "<label>%s</label><select name='prov'>"
+        "<option value='0'%s>%s</option>"
+        "<option value='1'%s>%s</option>"
         "<option value='2'%s>Custom SOCKS5</option><option value='3'%s>Custom HTTP</option></select>"
-        "<label>IP Serveur / Endpoint</label><input name='ip' value='%s'>"
-        "<label>Port</label><input name='port' value='%d'>"
-        "<label>Ignorer reseau local (LAN)</label><select name='lan'><option value='1'%s>Oui</option><option value='0'%s>Non</option></select>"
-        "<button class='btn b3' type='submit'>Enregistrer</button></form></div></body></html>",
+        "<label>%s</label><input name='ip' value='%s'>"
+        "<label>%s</label><input name='port' value='%d'>"
+        "<label>%s</label><select name='lan'><option value='1'%s>%s</option><option value='0'%s>%s</option></select>"
+        "<button class='btn b3' type='submit'>%s</button></form></div></body></html>",
+        tr4("VitaVPN - Standalone ProtonVPN / WireGuard", "VitaVPN - ProtonVPN / WireGuard Autonome", "VitaVPN - ProtonVPN / WireGuard Autonomo", "VitaVPN - ProtonVPN / WireGuard Autonomo"),
         msg_banner[0] ? "<div class='ok'>" : "", msg_banner, msg_banner[0] ? "</div>" : "",
+        tr4("Once your WireGuard config is pasted below, your PS Vita connects <b>directly on its own</b> (no PC or phone required)!",
+            "Une fois la config WireGuard collee ci-dessous, votre PS Vita se connecte <b>directement toute seule</b> (sans PC ni telephone) !",
+            "Apos colar a config WireGuard abaixo, a PS Vita liga-se <b>diretamente sozinha</b> (sem PC nem telemovel)!",
+            "Al pegar tu config WireGuard abajo, tu PS Vita se conecta <b>directamente sola</b> (sin PC ni movil)!"),
+        tr4("1. Download a WireGuard .conf from ProtonVPN", "1. Telecharger un .conf WireGuard sur ProtonVPN", "1. Transferir .conf WireGuard do ProtonVPN", "1. Descargar .conf WireGuard de ProtonVPN"),
+        tr4("2. Paste your ProtonVPN / WireGuard .conf content:", "2. Collez le contenu du fichier .conf ProtonVPN / WireGuard :", "2. Cole o conteudo do ficheiro .conf ProtonVPN / WireGuard:", "2. Pega el contenido del archivo .conf ProtonVPN / WireGuard:"),
+        tr4("3. Install on PS Vita (100% Standalone)", "3. Installer sur la PS Vita (100% Autonome)", "3. Instalar na PS Vita (100% Autonomo)", "3. Instalar en PS Vita (100% Autonomo)"),
+        tr4("Quick Settings", "Reglages Rapides", "Definicoes Rapidas", "Ajustes Rapidos"),
+        tr4("Enable VPN", "Activer le VPN", "Ativar VPN", "Activar VPN"),
         g_cfg.enabled ? " selected" : "", !g_cfg.enabled ? " selected" : "",
-        g_cfg.provider == 0 ? " selected" : "", g_cfg.provider == 1 ? " selected" : "",
+        tr4("Active VPN", "VPN Actif", "VPN Ativa", "VPN Activa"),
+        g_cfg.provider == 0 ? " selected" : "",
+        tr4("ProtonVPN / WireGuard (Standalone)", "ProtonVPN / WireGuard (Autonome)", "ProtonVPN / WireGuard (Autonomo)", "ProtonVPN / WireGuard (Autonomo)"),
+        g_cfg.provider == 1 ? " selected" : "",
+        tr4("Tailscale (Standalone)", "Tailscale (Autonome)", "Tailscale (Autonomo)", "Tailscale (Autonomo)"),
         g_cfg.provider == 2 ? " selected" : "", g_cfg.provider == 3 ? " selected" : "",
+        tr4("Server IP / Endpoint", "IP Serveur / Endpoint", "IP Servidor / Endpoint", "IP Servidor / Endpoint"),
         g_cfg.provider == 0 ? g_cfg.pv_ip : (g_cfg.provider == 1 ? g_cfg.ts_ip : g_cfg.custom_ip),
+        tr4("Port", "Port", "Porta", "Puerto"),
         g_cfg.provider == 0 ? g_cfg.pv_port : (g_cfg.provider == 1 ? g_cfg.ts_port : g_cfg.custom_port),
-        g_cfg.bypass_lan ? " selected" : "", !g_cfg.bypass_lan ? " selected" : "");
+        tr4("Bypass Local Network (LAN)", "Ignorer reseau local (LAN)", "Ignorar rede local (LAN)", "Omitir red local (LAN)"),
+        g_cfg.bypass_lan ? " selected" : "", tr4("Yes", "Oui", "Sim", "Si"),
+        !g_cfg.bypass_lan ? " selected" : "", tr4("No", "Non", "Nao", "No"),
+        tr4("Save", "Enregistrer", "Guardar", "Guardar"));
 
     char hdr[256];
     int hdl = snprintf(hdr, sizeof(hdr),
@@ -1290,10 +1396,18 @@ static void install_with_choice(int provider, int next_screen) {
     g_screen = next_screen;
     if (next_screen == 1) {
         start_web_portal();
-        snprintf(g_status, sizeof(g_status), "VitaVPN installe ! Scannez le QR Code 1 fois avec votre tel pour coller votre .conf.");
+        snprintf(g_status, sizeof(g_status), "%s", tr4(
+            "VitaVPN installed! Scan the QR Code once with your phone to paste your .conf.",
+            "VitaVPN installe ! Scannez le QR Code 1 fois avec votre tel pour coller votre .conf.",
+            "VitaVPN instalado! Leia o QR Code 1 vez com o telemovel para colar o seu .conf.",
+            "VitaVPN instalado! Escanea el QR 1 vez con tu movil para pegar tu .conf."));
     } else if (next_screen == 2) {
         start_ts_auth_thread();
-        snprintf(g_status, sizeof(g_status), "VitaVPN installe ! Connexion directe PS Vita -> Tailscale (Google/GitHub/Apple)...");
+        snprintf(g_status, sizeof(g_status), "%s", tr4(
+            "VitaVPN installed! Direct PS Vita -> Tailscale sign-in (Google/GitHub/Apple)...",
+            "VitaVPN installe ! Connexion directe PS Vita -> Tailscale (Google/GitHub/Apple)...",
+            "VitaVPN instalado! Ligacao direta PS Vita -> Tailscale (Google/GitHub/Apple)...",
+            "VitaVPN instalado! Conexion directa PS Vita -> Tailscale (Google/GitHub/Apple)..."));
     }
 }
 
@@ -1322,7 +1436,11 @@ static void uninstall_all(void) {
     }
     refresh_installed();
     g_err = false;
-    snprintf(g_status, sizeof(g_status), "VitaVPN desinstalle de ur0:tai/. Appuyez sur START pour redemarrer.");
+    snprintf(g_status, sizeof(g_status), "%s", tr4(
+        "VitaVPN uninstalled from ur0:tai/. Press START to reboot.",
+        "VitaVPN desinstalle de ur0:tai/. Appuyez sur START pour redemarrer.",
+        "VitaVPN desinstalado de ur0:tai/. Prima START para reiniciar.",
+        "VitaVPN desinstalado de ur0:tai/. Pulsa START para reiniciar."));
 }
 
 static void draw_qr_card_buf(const uint8_t *qbuf, bool ready, float x, float y, float box_sz) {
@@ -1354,6 +1472,7 @@ int main(void) {
     if (sceAppUtilSystemParamGetInt(SCE_SYSTEM_PARAM_ID_LANG, &sys_lang) >= 0) {
         vvpn_i18n_set_lang(vvpn_i18n_from_vita_syslang(sys_lang));
     }
+    init_default_ui_strings();
 
     sceSysmoduleLoadModule(SCE_SYSMODULE_NET);
     g_net_mem = malloc(1024 * 1024);
@@ -1403,7 +1522,10 @@ int main(void) {
         uint32_t pressed = pad.buttons & ~old_pad.buttons;
         old_pad = pad;
 
-        if (pressed & SCE_CTRL_SELECT) vvpn_i18n_next_lang();
+        if (pressed & SCE_CTRL_SELECT) {
+            vvpn_i18n_next_lang();
+            init_default_ui_strings();
+        }
 
         if (g_screen == 0) {
             if (pressed & SCE_CTRL_UP)   sel = (sel + kRows - 1) % kRows;

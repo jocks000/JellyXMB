@@ -62,41 +62,96 @@ static int (*g_orig_on_button)(const char *id, int a2, void *a3) = NULL;
 
 static VpnSetCfg g_cfg;
 static char g_xml_buf[16384];
+static char g_snip_buf[4608];
 
-static const char g_vpn_xml_snippet[] =
-    "\n    <setting_list id=\"id_vitavpn_menu\" title=\"VPN\" icon=\"tex_spanner\">\n"
-    "      <toggle_switch id=\"id_vitavpn_en\" key=\"/CONFIG/VITAVPN/enabled\" title=\"Activer le VPN\" description=\"Active le tunnel VitaVPN 100% autonome sur la Vita\" icon=\"tex_spanner\"/>\n"
-    "      <list id=\"id_vitavpn_prov\" key=\"/CONFIG/VITAVPN/provider\" title=\"Choisir VPN\" icon=\"tex_spanner\">\n"
-    "        <list_item id=\"id_vitavpn_p0\" title=\"ProtonVPN / WireGuard (Autonome)\" value=\"0\"/>\n"
-    "        <list_item id=\"id_vitavpn_p1\" title=\"Tailscale (Autonome)\" value=\"1\"/>\n"
-    "        <list_item id=\"id_vitavpn_p2\" title=\"Custom SOCKS5\" value=\"2\"/>\n"
-    "        <list_item id=\"id_vitavpn_p3\" title=\"Custom HTTP Proxy\" value=\"3\"/>\n"
-    "      </list>\n"
-    "      <button id=\"id_vitavpn_ts_oauth\" title=\"Connexion Tailscale (Google / GitHub / Apple)\" description=\"Scannez 1 QR Code officiel Tailscale (100% autonome, sans PC)\" icon=\"tex_spanner\"/>\n"
-    "      <button id=\"id_vitavpn_phone_qr\" title=\"Configurer ProtonVPN / WireGuard (QR)\" description=\"Coller votre .conf ProtonVPN / WireGuard depuis votre tel\" icon=\"tex_spanner\"/>\n"
-    "      <setting_list id=\"id_vitavpn_pv\" title=\"Parametres ProtonVPN / WireGuard\" icon=\"tex_spanner\">\n"
-    "        <text_field id=\"id_vitavpn_pv_ip\" key=\"/CONFIG/VITAVPN/pv_ip\" title=\"IP Serveur WireGuard\" icon=\"tex_spanner\" max_length=\"45\"/>\n"
-    "        <text_field id=\"id_vitavpn_pv_port\" key=\"/CONFIG/VITAVPN/pv_port\" title=\"Port WireGuard (51820)\" icon=\"tex_spanner\" keyboard_type=\"extended_numeral\" max_length=\"5\"/>\n"
-    "        <text_field id=\"id_vitavpn_wg_addr\" key=\"/CONFIG/VITAVPN/wg_address\" title=\"Adresse Tunnel (10.2.0.2)\" icon=\"tex_spanner\" max_length=\"30\"/>\n"
-    "        <text_field id=\"id_vitavpn_wg_pub\" key=\"/CONFIG/VITAVPN/wg_pubkey\" title=\"Cle Publique Serveur\" icon=\"tex_spanner\" max_length=\"60\"/>\n"
-    "        <text_field id=\"id_vitavpn_wg_priv\" key=\"/CONFIG/VITAVPN/wg_privkey\" title=\"Cle Privee Client\" icon=\"tex_spanner\" max_length=\"60\"/>\n"
-    "      </setting_list>\n"
-    "      <setting_list id=\"id_vitavpn_ts\" title=\"Parametres Tailscale\" icon=\"tex_spanner\">\n"
-    "        <button id=\"id_vitavpn_ts_oauth2\" title=\"Connexion Google / GitHub / Apple (QR)\" description=\"Synchronise votre Tailnet et vos appareils directement sur la Vita\" icon=\"tex_spanner\"/>\n"
-    "        <text_field id=\"id_vitavpn_ts_user\" key=\"/CONFIG/VITAVPN/ts_user\" title=\"Compte Tailscale\" icon=\"tex_spanner\" max_length=\"60\"/>\n"
-    "        <text_field id=\"id_vitavpn_ts_self\" key=\"/CONFIG/VITAVPN/ts_self_ip\" title=\"IP PS Vita Tailscale\" icon=\"tex_spanner\" max_length=\"30\"/>\n"
-    "        <toggle_switch id=\"id_vitavpn_ts_prx\" key=\"/CONFIG/VITAVPN/ts_use_proxy\" title=\"Utiliser passerelle SOCKS5 (optionnel)\" description=\"OFF = 100% autonome (Direct WireGuard); ON = Passerelle SOCKS5\" icon=\"tex_spanner\"/>\n"
-    "        <text_field id=\"id_vitavpn_ts_ip\" key=\"/CONFIG/VITAVPN/ts_ip\" title=\"IP Passerelle SOCKS5\" icon=\"tex_spanner\" max_length=\"45\"/>\n"
-    "        <text_field id=\"id_vitavpn_ts_port\" key=\"/CONFIG/VITAVPN/ts_port\" title=\"Port Passerelle (1055)\" icon=\"tex_spanner\" keyboard_type=\"extended_numeral\" max_length=\"5\"/>\n"
-    "      </setting_list>\n"
-    "      <setting_list id=\"id_vitavpn_adv\" title=\"Options avancees\" icon=\"tex_spanner\">\n"
-    "        <toggle_switch id=\"id_vitavpn_lan\" key=\"/CONFIG/VITAVPN/bypass_lan\" title=\"Ignorer le reseau local (LAN)\" description=\"Garde le Wi-Fi local direct; passe Internet &amp; 100.64/10 par le VPN\" icon=\"tex_spanner\"/>\n"
-    "        <text_field id=\"id_vitavpn_cip\" key=\"/CONFIG/VITAVPN/custom_ip\" title=\"IP Serveur Custom\" icon=\"tex_spanner\" max_length=\"45\"/>\n"
-    "        <text_field id=\"id_vitavpn_cport\" key=\"/CONFIG/VITAVPN/custom_port\" title=\"Port Serveur Custom\" icon=\"tex_spanner\" keyboard_type=\"extended_numeral\" max_length=\"5\"/>\n"
-    "        <text_field id=\"id_vitavpn_cu\" key=\"/CONFIG/VITAVPN/custom_user\" title=\"Utilisateur Custom\" icon=\"tex_spanner\" max_length=\"60\"/>\n"
-    "        <text_field id=\"id_vitavpn_cp\" key=\"/CONFIG/VITAVPN/custom_pass\" title=\"Mot de passe Custom\" icon=\"tex_spanner\" max_length=\"60\"/>\n"
-    "      </setting_list>\n"
-    "    </setting_list>\n";
+static const char *s_tr(int lang, const char *en, const char *fr, const char *pt, const char *es) {
+    if (lang == 1) return fr;
+    if (lang == 2) return pt;
+    if (lang == 3) return es;
+    return en;
+}
+
+static int detect_sys_lang_idx(void) {
+    int sys_lang = 1;
+    if (g_ref_get_int) {
+        if (TAI_CONTINUE(int, g_ref_get_int, "/CONFIG/SYSTEM", "language", &sys_lang) < 0) {
+            sys_lang = 1;
+        }
+    }
+    if (sys_lang == 2) return 1;
+    if (sys_lang == 7 || sys_lang == 17) return 2;
+    if (sys_lang == 3) return 3;
+    return 0;
+}
+
+static int build_vpn_xml_snippet(char *out, size_t out_sz) {
+    int l = detect_sys_lang_idx();
+    return sceClibSnprintf(out, out_sz,
+        "\n    <setting_list id=\"id_vitavpn_menu\" title=\"VPN\" icon=\"tex_spanner\">\n"
+        "      <toggle_switch id=\"id_vitavpn_en\" key=\"/CONFIG/VITAVPN/enabled\" title=\"%s\" description=\"%s\" icon=\"tex_spanner\"/>\n"
+        "      <list id=\"id_vitavpn_prov\" key=\"/CONFIG/VITAVPN/provider\" title=\"%s\" icon=\"tex_spanner\">\n"
+        "        <list_item id=\"id_vitavpn_p0\" title=\"%s\" value=\"0\"/>\n"
+        "        <list_item id=\"id_vitavpn_p1\" title=\"%s\" value=\"1\"/>\n"
+        "        <list_item id=\"id_vitavpn_p2\" title=\"Custom SOCKS5\" value=\"2\"/>\n"
+        "        <list_item id=\"id_vitavpn_p3\" title=\"Custom HTTP Proxy\" value=\"3\"/>\n"
+        "      </list>\n"
+        "      <button id=\"id_vitavpn_ts_oauth\" title=\"%s\" description=\"%s\" icon=\"tex_spanner\"/>\n"
+        "      <button id=\"id_vitavpn_phone_qr\" title=\"%s\" description=\"%s\" icon=\"tex_spanner\"/>\n"
+        "      <setting_list id=\"id_vitavpn_pv\" title=\"%s\" icon=\"tex_spanner\">\n"
+        "        <text_field id=\"id_vitavpn_pv_ip\" key=\"/CONFIG/VITAVPN/pv_ip\" title=\"%s\" icon=\"tex_spanner\" max_length=\"45\"/>\n"
+        "        <text_field id=\"id_vitavpn_pv_port\" key=\"/CONFIG/VITAVPN/pv_port\" title=\"%s\" icon=\"tex_spanner\" keyboard_type=\"extended_numeral\" max_length=\"5\"/>\n"
+        "        <text_field id=\"id_vitavpn_wg_addr\" key=\"/CONFIG/VITAVPN/wg_address\" title=\"%s\" icon=\"tex_spanner\" max_length=\"30\"/>\n"
+        "        <text_field id=\"id_vitavpn_wg_pub\" key=\"/CONFIG/VITAVPN/wg_pubkey\" title=\"%s\" icon=\"tex_spanner\" max_length=\"60\"/>\n"
+        "        <text_field id=\"id_vitavpn_wg_priv\" key=\"/CONFIG/VITAVPN/wg_privkey\" title=\"%s\" icon=\"tex_spanner\" max_length=\"60\"/>\n"
+        "      </setting_list>\n"
+        "      <setting_list id=\"id_vitavpn_ts\" title=\"%s\" icon=\"tex_spanner\">\n"
+        "        <button id=\"id_vitavpn_ts_oauth2\" title=\"%s\" description=\"%s\" icon=\"tex_spanner\"/>\n"
+        "        <text_field id=\"id_vitavpn_ts_user\" key=\"/CONFIG/VITAVPN/ts_user\" title=\"%s\" icon=\"tex_spanner\" max_length=\"60\"/>\n"
+        "        <text_field id=\"id_vitavpn_ts_self\" key=\"/CONFIG/VITAVPN/ts_self_ip\" title=\"%s\" icon=\"tex_spanner\" max_length=\"30\"/>\n"
+        "        <toggle_switch id=\"id_vitavpn_ts_prx\" key=\"/CONFIG/VITAVPN/ts_use_proxy\" title=\"%s\" description=\"%s\" icon=\"tex_spanner\"/>\n"
+        "        <text_field id=\"id_vitavpn_ts_ip\" key=\"/CONFIG/VITAVPN/ts_ip\" title=\"%s\" icon=\"tex_spanner\" max_length=\"45\"/>\n"
+        "        <text_field id=\"id_vitavpn_ts_port\" key=\"/CONFIG/VITAVPN/ts_port\" title=\"%s\" icon=\"tex_spanner\" keyboard_type=\"extended_numeral\" max_length=\"5\"/>\n"
+        "      </setting_list>\n"
+        "      <setting_list id=\"id_vitavpn_adv\" title=\"%s\" icon=\"tex_spanner\">\n"
+        "        <toggle_switch id=\"id_vitavpn_lan\" key=\"/CONFIG/VITAVPN/bypass_lan\" title=\"%s\" description=\"%s\" icon=\"tex_spanner\"/>\n"
+        "        <text_field id=\"id_vitavpn_cip\" key=\"/CONFIG/VITAVPN/custom_ip\" title=\"%s\" icon=\"tex_spanner\" max_length=\"45\"/>\n"
+        "        <text_field id=\"id_vitavpn_cport\" key=\"/CONFIG/VITAVPN/custom_port\" title=\"%s\" icon=\"tex_spanner\" keyboard_type=\"extended_numeral\" max_length=\"5\"/>\n"
+        "        <text_field id=\"id_vitavpn_cu\" key=\"/CONFIG/VITAVPN/custom_user\" title=\"%s\" icon=\"tex_spanner\" max_length=\"60\"/>\n"
+        "        <text_field id=\"id_vitavpn_cp\" key=\"/CONFIG/VITAVPN/custom_pass\" title=\"%s\" icon=\"tex_spanner\" max_length=\"60\"/>\n"
+        "      </setting_list>\n"
+        "    </setting_list>\n",
+        s_tr(l, "Enable VPN", "Activer le VPN", "Ativar VPN", "Activar VPN"),
+        s_tr(l, "Enable 100% standalone VitaVPN tunnel on PS Vita", "Active le tunnel VitaVPN 100% autonome sur la Vita", "Ativa o tunel VitaVPN 100% autonomo na PS Vita", "Activa el tunel VitaVPN 100% autonomo en PS Vita"),
+        s_tr(l, "Select VPN", "Choisir VPN", "Escolher VPN", "Elegir VPN"),
+        s_tr(l, "ProtonVPN / WireGuard (Standalone)", "ProtonVPN / WireGuard (Autonome)", "ProtonVPN / WireGuard (Autonomo)", "ProtonVPN / WireGuard (Autonomo)"),
+        s_tr(l, "Tailscale (Standalone)", "Tailscale (Autonome)", "Tailscale (Autonomo)", "Tailscale (Autonomo)"),
+        s_tr(l, "Tailscale Login (Google / GitHub / Apple)", "Connexion Tailscale (Google / GitHub / Apple)", "Login Tailscale (Google / GitHub / Apple)", "Inicio Tailscale (Google / GitHub / Apple)"),
+        s_tr(l, "Scan 1 official Tailscale QR Code (100% standalone, no PC)", "Scannez 1 QR Code officiel Tailscale (100% autonome, sans PC)", "Leia 1 QR Code oficial Tailscale (100% autonomo, sem PC)", "Escanea 1 codigo QR oficial de Tailscale (100% autonomo, sin PC)"),
+        s_tr(l, "Configure ProtonVPN / WireGuard (QR)", "Configurer ProtonVPN / WireGuard (QR)", "Configurar ProtonVPN / WireGuard (QR)", "Configurar ProtonVPN / WireGuard (QR)"),
+        s_tr(l, "Paste your ProtonVPN / WireGuard .conf from your phone", "Coller votre .conf ProtonVPN / WireGuard depuis votre tel", "Cole o seu .conf ProtonVPN / WireGuard pelo telemovel", "Pega tu .conf ProtonVPN / WireGuard desde el movil"),
+        s_tr(l, "ProtonVPN / WireGuard Settings", "Parametres ProtonVPN / WireGuard", "Definicoes ProtonVPN / WireGuard", "Ajustes ProtonVPN / WireGuard"),
+        s_tr(l, "WireGuard Server IP", "IP Serveur WireGuard", "IP Servidor WireGuard", "IP Servidor WireGuard"),
+        s_tr(l, "WireGuard Port (51820)", "Port WireGuard (51820)", "Porta WireGuard (51820)", "Puerto WireGuard (51820)"),
+        s_tr(l, "Tunnel Address (10.2.0.2)", "Adresse Tunnel (10.2.0.2)", "Endereco Tunel (10.2.0.2)", "Direccion Tunel (10.2.0.2)"),
+        s_tr(l, "Server Public Key", "Cle Publique Serveur", "Chave Publica Servidor", "Clave Publica Servidor"),
+        s_tr(l, "Client Private Key", "Cle Privee Client", "Chave Privada Cliente", "Clave Privada Cliente"),
+        s_tr(l, "Tailscale Settings", "Parametres Tailscale", "Definicoes Tailscale", "Ajustes de Tailscale"),
+        s_tr(l, "Sign in with Google / GitHub / Apple (QR)", "Connexion Google / GitHub / Apple (QR)", "Entrar com Google / GitHub / Apple (QR)", "Iniciar con Google / GitHub / Apple (QR)"),
+        s_tr(l, "Syncs your Tailnet and devices directly on PS Vita", "Synchronise votre Tailnet et vos appareils directement sur la Vita", "Sincroniza a sua Tailnet e dispositivos direto na PS Vita", "Sincroniza tu Tailnet y dispositivos directo en PS Vita"),
+        s_tr(l, "Tailscale Account", "Compte Tailscale", "Conta Tailscale", "Cuenta Tailscale"),
+        s_tr(l, "PS Vita Tailscale IP", "IP PS Vita Tailscale", "IP PS Vita Tailscale", "IP PS Vita Tailscale"),
+        s_tr(l, "Use SOCKS5 Gateway (optional)", "Utiliser passerelle SOCKS5 (optionnel)", "Usar gateway SOCKS5 (opcional)", "Usar pasarela SOCKS5 (opcional)"),
+        s_tr(l, "OFF = 100% standalone (Direct/DERP); ON = SOCKS5 Gateway", "OFF = 100% autonome (Direct/DERP); ON = Passerelle SOCKS5", "OFF = 100% autonomo (Direct/DERP); ON = Gateway SOCKS5", "OFF = 100% autonomo (Direct/DERP); ON = Pasarela SOCKS5"),
+        s_tr(l, "SOCKS5 Gateway IP", "IP Passerelle SOCKS5", "IP Gateway SOCKS5", "IP Pasarela SOCKS5"),
+        s_tr(l, "Gateway Port (1055)", "Port Passerelle (1055)", "Porta Gateway (1055)", "Puerto Pasarela (1055)"),
+        s_tr(l, "Advanced Options", "Options avancees", "Opcoes avancadas", "Opciones avanzadas"),
+        s_tr(l, "Bypass Local Network (LAN)", "Ignorer le reseau local (LAN)", "Ignorar rede local (LAN)", "Omitir red local (LAN)"),
+        s_tr(l, "Keep local Wi-Fi direct; route Internet &amp; 100.64/10 via VPN", "Garde le Wi-Fi local direct; passe Internet &amp; 100.64/10 par le VPN", "Mantem Wi-Fi local direto; encaminha Internet &amp; 100.64/10 via VPN", "Mantiene Wi-Fi local directo; envia Internet &amp; 100.64/10 por VPN"),
+        s_tr(l, "Custom Server IP", "IP Serveur Custom", "IP Servidor Custom", "IP Servidor Custom"),
+        s_tr(l, "Custom Server Port", "Port Serveur Custom", "Porta Servidor Custom", "Puerto Servidor Custom"),
+        s_tr(l, "Custom Username", "Utilisateur Custom", "Utilizador Custom", "Usuario Custom"),
+        s_tr(l, "Custom Password", "Mot de passe Custom", "Palavra-passe Custom", "Contrasena Custom"));
+}
 
 static size_t slen(const char *s) { size_t n = 0; while (s && s[n]) n++; return n; }
 static int seq(const char *a, const char *b) { while (*a && *b && *a == *b) { a++; b++; } return (*a == '\0' && *b == '\0'); }
@@ -133,7 +188,7 @@ static void sync_active_from_provider(void) {
         scpy(g_cfg.server_port, sizeof(g_cfg.server_port), g_cfg.ts_port);
         g_cfg.username[0] = '\0';
         g_cfg.password[0] = '\0';
-        scpy(g_cfg.profile_name, sizeof(g_cfg.profile_name), g_cfg.ts_use_proxy ? "Tailscale-Proxy" : "Tailscale-Autonome");
+        scpy(g_cfg.profile_name, sizeof(g_cfg.profile_name), g_cfg.ts_use_proxy ? "Tailscale-Proxy" : "Tailscale-Standalone");
     } else {
         g_cfg.mode = (g_cfg.provider == 3) ? 1 : 0;
         scpy(g_cfg.server_ip, sizeof(g_cfg.server_ip), g_cfg.custom_ip);
@@ -359,14 +414,16 @@ static int load_xml_patched(int a1, void *xml_buf, int xml_size, int a4) {
                 while (off < xml_size && src[off] != '>') off++;
                 if (off < xml_size && off > 0 && src[off - 1] != '/') {
                     int insert_at = off + 1;
-                    int snip_len = (int)slen(g_vpn_xml_snippet);
-                    int new_size = xml_size + snip_len;
-                    if (new_size < (int)sizeof(g_xml_buf)) {
-                        sceClibMemcpy(g_xml_buf, src, (size_t)insert_at);
-                        sceClibMemcpy(g_xml_buf + insert_at, g_vpn_xml_snippet, (size_t)snip_len);
-                        sceClibMemcpy(g_xml_buf + insert_at + snip_len, src + insert_at, (size_t)(xml_size - insert_at));
-                        xml_buf = (void *)g_xml_buf;
-                        xml_size = new_size;
+                    int snip_len = build_vpn_xml_snippet(g_snip_buf, sizeof(g_snip_buf));
+                    if (snip_len > 0 && snip_len < (int)sizeof(g_snip_buf)) {
+                        int new_size = xml_size + snip_len;
+                        if (new_size < (int)sizeof(g_xml_buf)) {
+                            sceClibMemcpy(g_xml_buf, src, (size_t)insert_at);
+                            sceClibMemcpy(g_xml_buf + insert_at, g_snip_buf, (size_t)snip_len);
+                            sceClibMemcpy(g_xml_buf + insert_at + snip_len, src + insert_at, (size_t)(xml_size - insert_at));
+                            xml_buf = (void *)g_xml_buf;
+                            xml_size = new_size;
+                        }
                     }
                 }
             }
