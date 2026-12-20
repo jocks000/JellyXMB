@@ -12,4 +12,4 @@ try {
 } catch {}
 
 Write-Host 'Starting VitaScale SOCKS5 + Auto-Discovery Bridge (keep this window open)...'
-python "$PSScriptRoot\vitascale_bridge.py"
+python "$PSScriptRoot\tailscale_bridge.py"

@@ -1,17 +1,10 @@
 #include <psp2/apputil.h>
-#include <psp2/common_dialog.h>
 #include <psp2/ctrl.h>
 #include <psp2/display.h>
-#include <psp2/ime_dialog.h>
-#include <psp2/io/dirent.h>
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
 #include <psp2/kernel/processmgr.h>
-#include <psp2/libime.h>
-#include <psp2/net/net.h>
-#include <psp2/net/netctl.h>
 #include <psp2/power.h>
-#include <psp2/sysmodule.h>
 #include <vita2d.h>
 
 #include <math.h>
@@ -22,111 +15,25 @@
 #include <string.h>
 #include <strings.h>
 
-unsigned int _newlib_heap_size_user = 48 * 1024 * 1024;
+unsigned int _newlib_heap_size_user = 32 * 1024 * 1024;
 int sceUserMainThreadStackSize = 1 * 1024 * 1024;
 
 #define SCREEN_W       960
 #define SCREEN_H       544
 #define VPN_DIR        "ux0:data/VitaVPN"
-#define VPN_PROF_DIR   "ux0:data/VitaVPN/profiles"
 #define VPN_CFG_PATH   "ux0:data/VitaVPN/config.ini"
-#define VPN_LOG_PATH   "ux0:data/VitaVPN/last_tunnel.txt"
 #define PLUGIN_SRC     "app0:/plugin/vitavpn.suprx"
 #define PLUGIN_DST     "ur0:tai/vitavpn.suprx"
 #define SET_PLUGIN_SRC "app0:/plugin/vitavpn_settings.suprx"
 #define SET_PLUGIN_DST "ur0:tai/vitavpn_settings.suprx"
 #define TAI_CFG        "ur0:tai/config.txt"
 #define TAI_BAK        "ur0:tai/config.txt.bak"
-#define MAX_PROFILES   16
 
-typedef struct {
-    int  enabled;
-    int  provider;
-    int  mode;
-    int  bypass_lan;
-    int  scope_vfin_only;
-    char server_ip[48];
-    int  server_port;
-    char ts_ip[48];
-    int  ts_port;
-    char pv_ip[48];
-    int  pv_port;
-    int  pv_mode;
-    char custom_ip[48];
-    int  custom_port;
-    char username[64];
-    char password[64];
-    char wg_pubkey[64];
-    char wg_address[32];
-    char profile_name[64];
-} VpnAppCfg;
-
-static VpnAppCfg g_cfg;
-static char      g_profiles[MAX_PROFILES][64];
-static int       g_prof_cnt = 0;
-static int       g_prof_idx = 0;
-static char      g_status_msg[192] = "Select your active VPN service or open Advanced Options.";
-static bool      g_status_err = false;
-static char      g_last_tun[128] = "";
-static bool      g_plugin_installed = false;
-static bool      g_tai_registered = false;
-static void     *g_net_mem = NULL;
-
-static void utf8_to_utf16(const char *src, uint16_t *dst, size_t max_chars) {
-    size_t i = 0;
-    while (src && src[i] && i + 1 < max_chars) { dst[i] = (uint8_t)src[i]; i++; }
-    dst[i] = 0;
-}
-
-static void utf16_to_utf8(const uint16_t *src, char *dst, size_t max_bytes) {
-    size_t i = 0;
-    while (src && src[i] && i + 1 < max_bytes) {
-        dst[i] = (src[i] < 128) ? (char)src[i] : '?';
-        i++;
-    }
-    dst[i] = '\0';
-}
-
-static bool run_ime(const char *title, char *buf, size_t buf_sz, bool is_pass) {
-    static uint16_t title16[64];
-    static uint16_t init16[128];
-    static uint16_t out16[128];
-    utf8_to_utf16(title, title16, 64);
-    utf8_to_utf16(buf, init16, 128);
-    memset(out16, 0, sizeof(out16));
-
-    SceImeDialogParam param;
-    sceImeDialogParamInit(&param);
-    param.supportedLanguages = 0x0001FFFF;
-    param.languagesForced    = SCE_TRUE;
-    param.type               = is_pass ? SCE_IME_TYPE_EXTENDED_NUMBER : SCE_IME_TYPE_BASIC_LATIN;
-    param.option             = is_pass ? SCE_IME_OPTION_NO_ASSISTANCE : 0;
-    param.title              = title16;
-    param.maxTextLength      = (SceUInt32)(buf_sz > 120 ? 120 : buf_sz - 1);
-    param.initialText        = init16;
-    param.inputTextBuffer    = out16;
-    if (is_pass) param.type  = SCE_IME_TYPE_BASIC_LATIN;
-    if (sceImeDialogInit(&param) < 0) return false;
-
-    while (1) {
-        SceCommonDialogStatus st = sceImeDialogGetStatus();
-        if (st == SCE_COMMON_DIALOG_STATUS_FINISHED) break;
-        vita2d_start_drawing();
-        vita2d_clear_screen();
-        vita2d_end_drawing();
-        vita2d_common_dialog_update();
-        vita2d_swap_buffers();
-    }
-    SceImeDialogResult res;
-    memset(&res, 0, sizeof(res));
-    sceImeDialogGetResult(&res);
-    sceImeDialogTerm();
-    if (res.button == SCE_IME_DIALOG_BUTTON_ENTER) {
-        utf16_to_utf8(out16, buf, buf_sz);
-        return true;
-    }
-    return false;
-}
+static char g_status[192] = "Choisissez le VPN par defaut a installer dans Parametres -> Reseau -> VPN.";
+static bool g_err = false;
+static bool g_installed = false;
+static bool g_done_screen = false;
+static char g_chosen_label[64] = "";
 
 static char *trim_ws(char *s) {
     while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n') s++;
@@ -137,7 +44,7 @@ static char *trim_ws(char *s) {
 
 static bool file_exists(const char *path) {
     SceIoStat st;
-    return (sceIoGetstat(path, &st) >= 0);
+    return sceIoGetstat(path, &st) >= 0;
 }
 
 static bool copy_file_bin(const char *src, const char *dst) {
@@ -156,7 +63,7 @@ static bool copy_file_bin(const char *src, const char *dst) {
     return ok;
 }
 
-static char *read_text_file(const char *path, size_t *out_len) {
+static char *read_text_file(const char *path) {
     SceUID fd = sceIoOpen(path, SCE_O_RDONLY, 0);
     if (fd < 0) return NULL;
     SceOff sz = sceIoLseek(fd, 0, SCE_SEEK_END);
@@ -168,7 +75,6 @@ static char *read_text_file(const char *path, size_t *out_len) {
     sceIoClose(fd);
     if (rd < 0) { free(buf); return NULL; }
     buf[rd] = '\0';
-    if (out_len) *out_len = (size_t)rd;
     return buf;
 }
 
@@ -178,214 +84,147 @@ static bool write_text_file(const char *path, const char *txt) {
     size_t n = strlen(txt);
     SceSSize wr = sceIoWrite(fd, txt, (SceSize)n);
     sceIoClose(fd);
-    return (wr == (SceSSize)n);
+    return (wr == (SceSize)n);
 }
 
-static void refresh_plugin_status(void) {
-    g_plugin_installed = file_exists(PLUGIN_DST) && file_exists(SET_PLUGIN_DST);
-    g_tai_registered = false;
-    char *txt = read_text_file(TAI_CFG, NULL);
+static void refresh_installed(void) {
+    g_installed = false;
+    if (!file_exists(PLUGIN_DST) || !file_exists(SET_PLUGIN_DST)) return;
+    char *txt = read_text_file(TAI_CFG);
     if (txt) {
-        if (strstr(txt, "vitavpn.suprx") != NULL && strstr(txt, "vitavpn_settings.suprx") != NULL) g_tai_registered = true;
+        if (strstr(txt, "vitavpn.suprx") != NULL && strstr(txt, "vitavpn_settings.suprx") != NULL) {
+            g_installed = true;
+        }
         free(txt);
     }
-    char *log = read_text_file(VPN_LOG_PATH, NULL);
-    if (log) {
-        char *nl = strpbrk(log, "\r\n");
-        if (nl) *nl = '\0';
-        snprintf(g_last_tun, sizeof(g_last_tun), "%.127s", log);
-        free(log);
-    } else {
-        g_last_tun[0] = '\0';
-    }
 }
 
-static void sync_provider_to_active(void) {
-    if (g_cfg.provider == 0) {
-        g_cfg.mode = 0;
-        snprintf(g_cfg.server_ip, sizeof(g_cfg.server_ip), "%s", g_cfg.ts_ip);
-        g_cfg.server_port = g_cfg.ts_port;
-        snprintf(g_cfg.profile_name, sizeof(g_cfg.profile_name), "Tailscale");
-    } else if (g_cfg.provider == 1) {
-        g_cfg.mode = g_cfg.pv_mode ? 1 : 0;
-        snprintf(g_cfg.server_ip, sizeof(g_cfg.server_ip), "%s", g_cfg.pv_ip);
-        g_cfg.server_port = g_cfg.pv_port;
-        snprintf(g_cfg.profile_name, sizeof(g_cfg.profile_name), "ProtonVPN");
-    } else if (g_cfg.provider == 2) {
-        g_cfg.mode = 0;
-        snprintf(g_cfg.server_ip, sizeof(g_cfg.server_ip), "%s", g_cfg.custom_ip);
-        g_cfg.server_port = g_cfg.custom_port;
-        snprintf(g_cfg.profile_name, sizeof(g_cfg.profile_name), "Custom-SOCKS5");
-    } else if (g_cfg.provider == 3) {
-        g_cfg.mode = 1;
-        snprintf(g_cfg.server_ip, sizeof(g_cfg.server_ip), "%s", g_cfg.custom_ip);
-        g_cfg.server_port = g_cfg.custom_port;
-        snprintf(g_cfg.profile_name, sizeof(g_cfg.profile_name), "Custom-HTTP");
-    } else {
-        g_cfg.mode = 2;
-        snprintf(g_cfg.server_ip, sizeof(g_cfg.server_ip), "%s", g_cfg.custom_ip);
-        g_cfg.server_port = g_cfg.custom_port;
-        snprintf(g_cfg.profile_name, sizeof(g_cfg.profile_name), "WireGuard");
-    }
-}
-
-static void cfg_defaults(void) {
-    memset(&g_cfg, 0, sizeof(g_cfg));
-    g_cfg.enabled = 0;
-    g_cfg.provider = 0;
-    g_cfg.mode = 0;
-    g_cfg.bypass_lan = 1;
-    g_cfg.scope_vfin_only = 0;
-    snprintf(g_cfg.ts_ip, sizeof(g_cfg.ts_ip), "192.168.1.100");
-    g_cfg.ts_port = 1055;
-    snprintf(g_cfg.pv_ip, sizeof(g_cfg.pv_ip), "192.168.1.100");
-    g_cfg.pv_port = 8888;
-    g_cfg.pv_mode = 1;
-    snprintf(g_cfg.custom_ip, sizeof(g_cfg.custom_ip), "192.168.1.100");
-    g_cfg.custom_port = 1080;
-    sync_provider_to_active();
-}
-
-static void cfg_save(void) {
+static void write_initial_vpn_config(int provider, int installed_vpns) {
     sceIoMkdir("ux0:data", 0777);
     sceIoMkdir(VPN_DIR, 0777);
-    sceIoMkdir(VPN_PROF_DIR, 0777);
-    char out[1280];
+
+    char ts_ip[48] = "192.168.1.100", ts_port[12] = "1055";
+    char pv_ip[48] = "192.168.1.100", pv_port[12] = "8888", pv_u[64] = "", pv_p[64] = "";
+    char c_ip[48]  = "192.168.1.100", c_port[12]  = "1080", c_u[64]  = "", c_p[64]  = "";
+    int pv_mode = 1, bypass_lan = 1;
+
+    char *old = read_text_file(VPN_CFG_PATH);
+    if (old) {
+        char *p = old;
+        while (*p) {
+            char *line = p;
+            while (*p && *p != '\n' && *p != '\r') p++;
+            if (*p) *p++ = '\0';
+            while (*p == '\n' || *p == '\r') p++;
+            char *eq = strchr(line, '=');
+            if (!eq) continue;
+            *eq = '\0';
+            const char *k = line, *v = eq + 1;
+            if (strcmp(k, "ts_ip") == 0) snprintf(ts_ip, sizeof(ts_ip), "%.47s", v);
+            else if (strcmp(k, "ts_port") == 0) snprintf(ts_port, sizeof(ts_port), "%.11s", v);
+            else if (strcmp(k, "pv_ip") == 0) snprintf(pv_ip, sizeof(pv_ip), "%.47s", v);
+            else if (strcmp(k, "pv_port") == 0) snprintf(pv_port, sizeof(pv_port), "%.11s", v);
+            else if (strcmp(k, "pv_mode") == 0) pv_mode = atoi(v);
+            else if (strcmp(k, "pv_user") == 0) snprintf(pv_u, sizeof(pv_u), "%.63s", v);
+            else if (strcmp(k, "pv_pass") == 0) snprintf(pv_p, sizeof(pv_p), "%.63s", v);
+            else if (strcmp(k, "custom_ip") == 0) snprintf(c_ip, sizeof(c_ip), "%.47s", v);
+            else if (strcmp(k, "custom_port") == 0) snprintf(c_port, sizeof(c_port), "%.11s", v);
+            else if (strcmp(k, "custom_user") == 0) snprintf(c_u, sizeof(c_u), "%.63s", v);
+            else if (strcmp(k, "custom_pass") == 0) snprintf(c_p, sizeof(c_p), "%.63s", v);
+            else if (strcmp(k, "bypass_lan") == 0) bypass_lan = atoi(v);
+        }
+        free(old);
+    }
+
+    int mode = (provider == 0) ? 0 : ((provider == 1) ? (pv_mode ? 1 : 0) : 0);
+    const char *sip   = (provider == 0) ? ts_ip   : ((provider == 1) ? pv_ip   : c_ip);
+    const char *sport = (provider == 0) ? ts_port : ((provider == 1) ? pv_port : c_port);
+    const char *usr   = (provider == 1) ? pv_u    : ((provider >= 2) ? c_u     : "");
+    const char *pwd   = (provider == 1) ? pv_p    : ((provider >= 2) ? c_p     : "");
+    const char *pname = (provider == 0) ? "Tailscale" : ((provider == 1) ? "ProtonVPN" : "Custom-SOCKS5");
+
+    char out[1536];
     snprintf(out, sizeof(out),
-        "enabled=%d\nprovider=%d\nmode=%d\nbypass_lan=%d\nscope_vfin_only=%d\n"
-        "server_ip=%s\nserver_port=%d\nts_ip=%s\nts_port=%d\n"
-        "pv_ip=%s\npv_port=%d\npv_mode=%d\ncustom_ip=%s\ncustom_port=%d\n"
-        "username=%s\npassword=%s\nwg_pubkey=%s\nwg_address=%s\nprofile_name=%s\n",
-        g_cfg.enabled, g_cfg.provider, g_cfg.mode, g_cfg.bypass_lan, g_cfg.scope_vfin_only,
-        g_cfg.server_ip, g_cfg.server_port, g_cfg.ts_ip, g_cfg.ts_port,
-        g_cfg.pv_ip, g_cfg.pv_port, g_cfg.pv_mode, g_cfg.custom_ip, g_cfg.custom_port,
-        g_cfg.username, g_cfg.password, g_cfg.wg_pubkey, g_cfg.wg_address, g_cfg.profile_name);
+        "enabled=0\nprovider=%d\nmode=%d\nbypass_lan=%d\ninstalled_vpns=%d\n"
+        "server_ip=%s\nserver_port=%s\nusername=%s\npassword=%s\n"
+        "ts_ip=%s\nts_port=%s\npv_ip=%s\npv_port=%s\npv_mode=%d\npv_user=%s\npv_pass=%s\n"
+        "custom_ip=%s\ncustom_port=%s\ncustom_user=%s\ncustom_pass=%s\nprofile_name=%s\n",
+        provider, mode, bypass_lan, installed_vpns,
+        sip, sport, usr, pwd,
+        ts_ip, ts_port, pv_ip, pv_port, pv_mode, pv_u, pv_p,
+        c_ip, c_port, c_u, c_p, pname);
     write_text_file(VPN_CFG_PATH, out);
 }
 
-static void cfg_load(void) {
-    cfg_defaults();
-    sceIoMkdir("ux0:data", 0777);
-    sceIoMkdir(VPN_DIR, 0777);
-    sceIoMkdir(VPN_PROF_DIR, 0777);
-    if (!file_exists(VPN_PROF_DIR "/example-vpn.conf")) {
-        write_text_file(VPN_PROF_DIR "/example-vpn.conf",
-            "[Interface]\nAddress = 10.66.66.2/32\nDNS = 1.1.1.1\n\n"
-            "[Peer]\nPublicKey = REPLACE_WITH_SERVER_PUBLIC_KEY\n"
-            "Endpoint = 192.168.1.100:1080\nAllowedIPs = 0.0.0.0/0\n");
-    }
-    char *txt = read_text_file(VPN_CFG_PATH, NULL);
-    if (!txt) { cfg_save(); return; }
-    char *p = txt;
-    while (*p) {
-        char *line = p;
-        while (*p && *p != '\n' && *p != '\r') p++;
-        if (*p) *p++ = '\0';
-        while (*p == '\n' || *p == '\r') p++;
-        char *eq = strchr(line, '=');
-        if (!eq) continue;
-        *eq = '\0';
-        const char *k = line, *v = eq + 1;
-        if (strcmp(k, "enabled") == 0) g_cfg.enabled = atoi(v);
-        else if (strcmp(k, "provider") == 0) g_cfg.provider = atoi(v);
-        else if (strcmp(k, "mode") == 0) g_cfg.mode = atoi(v);
-        else if (strcmp(k, "bypass_lan") == 0) g_cfg.bypass_lan = atoi(v);
-        else if (strcmp(k, "scope_vfin_only") == 0) g_cfg.scope_vfin_only = atoi(v);
-        else if (strcmp(k, "server_ip") == 0) snprintf(g_cfg.server_ip, sizeof(g_cfg.server_ip), "%.47s", v);
-        else if (strcmp(k, "server_port") == 0) g_cfg.server_port = atoi(v);
-        else if (strcmp(k, "ts_ip") == 0) snprintf(g_cfg.ts_ip, sizeof(g_cfg.ts_ip), "%.47s", v);
-        else if (strcmp(k, "ts_port") == 0) g_cfg.ts_port = atoi(v);
-        else if (strcmp(k, "pv_ip") == 0) snprintf(g_cfg.pv_ip, sizeof(g_cfg.pv_ip), "%.47s", v);
-        else if (strcmp(k, "pv_port") == 0) g_cfg.pv_port = atoi(v);
-        else if (strcmp(k, "pv_mode") == 0) g_cfg.pv_mode = atoi(v);
-        else if (strcmp(k, "custom_ip") == 0) snprintf(g_cfg.custom_ip, sizeof(g_cfg.custom_ip), "%.47s", v);
-        else if (strcmp(k, "custom_port") == 0) g_cfg.custom_port = atoi(v);
-        else if (strcmp(k, "username") == 0) snprintf(g_cfg.username, sizeof(g_cfg.username), "%.63s", v);
-        else if (strcmp(k, "password") == 0) snprintf(g_cfg.password, sizeof(g_cfg.password), "%.63s", v);
-        else if (strcmp(k, "wg_pubkey") == 0) snprintf(g_cfg.wg_pubkey, sizeof(g_cfg.wg_pubkey), "%.63s", v);
-        else if (strcmp(k, "wg_address") == 0) snprintf(g_cfg.wg_address, sizeof(g_cfg.wg_address), "%.31s", v);
-        else if (strcmp(k, "profile_name") == 0) snprintf(g_cfg.profile_name, sizeof(g_cfg.profile_name), "%.63s", v);
-    }
-    free(txt);
-    if (g_cfg.provider < 0 || g_cfg.provider > 4) g_cfg.provider = 0;
-}
-
-static void scan_profiles(void) {
-    g_prof_cnt = 0;
-    SceUID dfd = sceIoDopen(VPN_PROF_DIR);
-    if (dfd < 0) return;
-    SceIoDirent ent;
-    while (g_prof_cnt < MAX_PROFILES) {
-        memset(&ent, 0, sizeof(ent));
-        if (sceIoDread(dfd, &ent) <= 0) break;
-        if (SCE_S_ISDIR(ent.d_stat.st_mode)) continue;
-        const char *ext = strrchr(ent.d_name, '.');
-        if (ext && (strcasecmp(ext, ".conf") == 0 || strcasecmp(ext, ".ovpn") == 0 || strcasecmp(ext, ".ini") == 0)) {
-            snprintf(g_profiles[g_prof_cnt++], 64, "%.63s", ent.d_name);
-        }
-    }
-    sceIoDclose(dfd);
-    if (g_prof_idx >= g_prof_cnt) g_prof_idx = 0;
-}
-
-static void import_profile(const char *fname) {
-    char path[160];
-    snprintf(path, sizeof(path), "%s/%s", VPN_PROF_DIR, fname);
-    char *txt = read_text_file(path, NULL);
-    if (!txt) {
-        g_status_err = true;
-        snprintf(g_status_msg, sizeof(g_status_msg), "Failed to read profile: %s", fname);
+static void install_with_choice(int provider, int installed_vpns, const char *label) {
+    sceIoMkdir("ur0:tai", 0777);
+    if (!copy_file_bin(PLUGIN_SRC, PLUGIN_DST) || !copy_file_bin(SET_PLUGIN_SRC, SET_PLUGIN_DST)) {
+        g_err = true;
+        snprintf(g_status, sizeof(g_status), "Erreur copie dans ur0:tai/ (activez Unsafe Homebrew dans HENkaku).");
         return;
     }
-    bool has_wg = false;
-    char *p = txt;
-    while (*p) {
-        char *line = p;
-        while (*p && *p != '\n' && *p != '\r') p++;
-        if (*p) *p++ = '\0';
-        while (*p == '\n' || *p == '\r') p++;
-        char *eq = strchr(line, '=');
-        if (!eq) continue;
-        *eq = '\0';
-        char *k = trim_ws(line), *v = trim_ws(eq + 1);
-        if (strcasecmp(k, "Endpoint") == 0 || strcasecmp(k, "server_ip") == 0) {
-            char *col = strchr(v, ':');
-            if (col) {
-                *col = '\0';
-                snprintf(g_cfg.custom_ip, sizeof(g_cfg.custom_ip), "%.47s", v);
-                g_cfg.custom_port = atoi(col + 1);
-            } else {
-                snprintf(g_cfg.custom_ip, sizeof(g_cfg.custom_ip), "%.47s", v);
-            }
-        } else if (strcasecmp(k, "server_port") == 0) {
-            g_cfg.custom_port = atoi(v);
-        } else if (strcasecmp(k, "PublicKey") == 0) {
-            snprintf(g_cfg.wg_pubkey, sizeof(g_cfg.wg_pubkey), "%.63s", v);
-            has_wg = true;
-        } else if (strcasecmp(k, "Address") == 0) {
-            snprintf(g_cfg.wg_address, sizeof(g_cfg.wg_address), "%.31s", v);
-        } else if (strcasecmp(k, "Username") == 0) {
-            snprintf(g_cfg.username, sizeof(g_cfg.username), "%.63s", v);
-        } else if (strcasecmp(k, "Password") == 0) {
-            snprintf(g_cfg.password, sizeof(g_cfg.password), "%.63s", v);
-        }
+    if (file_exists(TAI_CFG) && !file_exists(TAI_BAK)) {
+        copy_file_bin(TAI_CFG, TAI_BAK);
     }
-    free(txt);
-    g_cfg.provider = has_wg ? 4 : 2;
-    sync_provider_to_active();
-    snprintf(g_cfg.profile_name, sizeof(g_cfg.profile_name), "%.63s", fname);
-    cfg_save();
-    g_status_err = false;
-    snprintf(g_status_msg, sizeof(g_status_msg), "Loaded profile '%s' -> %s:%d", fname, g_cfg.server_ip, g_cfg.server_port);
+    char *txt = read_text_file(TAI_CFG);
+    size_t cap = (txt ? strlen(txt) : 0) + 512;
+    char *out = (char *)calloc(1, cap);
+    if (!out) { free(txt); return; }
+
+    bool ins_all = false, ins_set = false;
+    if (txt) {
+        char *p = txt;
+        while (*p) {
+            char *line = p;
+            while (*p && *p != '\n') p++;
+            bool had_nl = (*p == '\n');
+            if (had_nl) *p++ = '\0';
+            if (strstr(line, "vitavpn.suprx") != NULL || strstr(line, "vitavpn_settings.suprx") != NULL) continue;
+            strcat(out, line);
+            if (had_nl) strcat(out, "\n");
+            char cmp[32];
+            snprintf(cmp, sizeof(cmp), "%s", line);
+            trim_ws(cmp);
+            if (!ins_all && strcasecmp(cmp, "*ALL") == 0) {
+                strcat(out, PLUGIN_DST "\n");
+                ins_all = true;
+            }
+            if (!ins_set && strcasecmp(cmp, "*NPXS10015") == 0) {
+                strcat(out, SET_PLUGIN_DST "\n");
+                ins_set = true;
+            }
+        }
+        free(txt);
+    }
+    if (!ins_all) {
+        if (out[0] && out[strlen(out) - 1] != '\n') strcat(out, "\n");
+        strcat(out, "*ALL\n" PLUGIN_DST "\n");
+    }
+    if (!ins_set) {
+        if (out[0] && out[strlen(out) - 1] != '\n') strcat(out, "\n");
+        strcat(out, "*NPXS10015\n" SET_PLUGIN_DST "\n");
+    }
+    bool ok = write_text_file(TAI_CFG, out);
+    free(out);
+    write_initial_vpn_config(provider, installed_vpns);
+    refresh_installed();
+    if (ok && g_installed) {
+        g_err = false;
+        snprintf(g_chosen_label, sizeof(g_chosen_label), "%.63s", label);
+        snprintf(g_status, sizeof(g_status), "VitaVPN installe (%s) ! Redemarrez puis ouvrez Parametres -> Reseau -> VPN.", label);
+        g_done_screen = true;
+    } else {
+        g_err = true;
+        snprintf(g_status, sizeof(g_status), "Erreur lors de l'ecriture dans ur0:tai/config.txt.");
+    }
 }
 
-static void uninstall_tai_plugin(void) {
+static void uninstall_all(void) {
     sceIoRemove(PLUGIN_DST);
     sceIoRemove(SET_PLUGIN_DST);
-    char *txt = read_text_file(TAI_CFG, NULL);
+    char *txt = read_text_file(TAI_CFG);
     if (txt) {
-        size_t cap = strlen(txt) + 64;
-        char *out = (char *)calloc(1, cap);
+        char *out = (char *)calloc(1, strlen(txt) + 64);
         if (out) {
             char *p = txt;
             while (*p) {
@@ -403,141 +242,9 @@ static void uninstall_tai_plugin(void) {
         }
         free(txt);
     }
-    refresh_plugin_status();
-    g_status_err = false;
-    snprintf(g_status_msg, sizeof(g_status_msg), "Uninstalled VitaVPN + Settings VPN menu from ur0:tai/. Reboot to apply.");
-}
-
-static void install_tai_plugin(void) {
-    sceIoMkdir("ur0:tai", 0777);
-    if (!copy_file_bin(PLUGIN_SRC, PLUGIN_DST)) {
-        g_status_err = true;
-        snprintf(g_status_msg, sizeof(g_status_msg), "Failed to copy vitavpn.suprx to ur0:tai/ (check Unsafe Homebrew).");
-        return;
-    }
-    copy_file_bin(SET_PLUGIN_SRC, SET_PLUGIN_DST);
-    if (file_exists(TAI_CFG) && !file_exists(TAI_BAK)) copy_file_bin(TAI_CFG, TAI_BAK);
-    char *txt = read_text_file(TAI_CFG, NULL);
-    const char *section = g_cfg.scope_vfin_only ? "*VFIN00001" : "*ALL";
-    size_t cap = (txt ? strlen(txt) : 0) + 512;
-    char *out = (char *)calloc(1, cap);
-    if (!out) { free(txt); return; }
-
-    bool inserted = false, inserted_set = false;
-    if (txt) {
-        char *p = txt;
-        while (*p) {
-            char *line = p;
-            while (*p && *p != '\n') p++;
-            bool had_nl = (*p == '\n');
-            if (had_nl) *p++ = '\0';
-            if (strstr(line, "vitavpn.suprx") != NULL || strstr(line, "vitavpn_settings.suprx") != NULL) continue;
-            strcat(out, line);
-            if (had_nl) strcat(out, "\n");
-            char cmp[32];
-            snprintf(cmp, sizeof(cmp), "%s", line);
-            trim_ws(cmp);
-            if (!inserted && strcasecmp(cmp, section) == 0) {
-                strcat(out, PLUGIN_DST "\n");
-                inserted = true;
-            }
-            if (!inserted_set && strcasecmp(cmp, "*NPXS10015") == 0) {
-                strcat(out, SET_PLUGIN_DST "\n");
-                inserted_set = true;
-            }
-        }
-        free(txt);
-    }
-    if (!inserted) {
-        if (out[0] && out[strlen(out) - 1] != '\n') strcat(out, "\n");
-        strcat(out, section);
-        strcat(out, "\n" PLUGIN_DST "\n");
-    }
-    if (!inserted_set) {
-        if (out[0] && out[strlen(out) - 1] != '\n') strcat(out, "\n");
-        strcat(out, "*NPXS10015\n" SET_PLUGIN_DST "\n");
-    }
-    bool ok = write_text_file(TAI_CFG, out);
-    free(out);
-    refresh_plugin_status();
-    if (ok && g_plugin_installed) {
-        g_status_err = false;
-        snprintf(g_status_msg, sizeof(g_status_msg), "Installed VitaVPN (%s) + Settings->Network->VPN! Press START to reboot.", section);
-    } else {
-        g_status_err = true;
-        snprintf(g_status_msg, sizeof(g_status_msg), "Error updating ur0:tai/config.txt.");
-    }
-}
-
-static void test_vpn_connection(void) {
-    SceNetSockaddrIn sa;
-    memset(&sa, 0, sizeof(sa));
-    sa.sin_len    = sizeof(sa);
-    sa.sin_family = SCE_NET_AF_INET;
-    sa.sin_port   = sceNetHtons((uint16_t)g_cfg.server_port);
-    if (sceNetInetPton(SCE_NET_AF_INET, g_cfg.server_ip, &sa.sin_addr) != 1 || g_cfg.server_port <= 0) {
-        g_status_err = true;
-        snprintf(g_status_msg, sizeof(g_status_msg), "Invalid gateway IPv4 or port: %s:%d", g_cfg.server_ip, g_cfg.server_port);
-        return;
-    }
-    int stype = (g_cfg.mode == 2) ? SCE_NET_SOCK_DGRAM : SCE_NET_SOCK_STREAM;
-    int s = sceNetSocket("vpn_test", SCE_NET_AF_INET, stype, 0);
-    if (s < 0) {
-        g_status_err = true;
-        snprintf(g_status_msg, sizeof(g_status_msg), "Socket error (0x%08x).", (unsigned)s);
-        return;
-    }
-    int tmo = 3000000;
-    sceNetSetsockopt(s, SCE_NET_SOL_SOCKET, SCE_NET_SO_SNDTIMEO, &tmo, sizeof(tmo));
-    sceNetSetsockopt(s, SCE_NET_SOL_SOCKET, SCE_NET_SO_RCVTIMEO, &tmo, sizeof(tmo));
-    uint64_t t0 = sceKernelGetProcessTimeWide();
-
-    if (g_cfg.mode == 2) {
-        uint8_t wg[148];
-        memset(wg, 0, sizeof(wg));
-        wg[0] = 1;
-        int sr = sceNetSendto(s, wg, sizeof(wg), 0, (const SceNetSockaddr *)&sa, sizeof(sa));
-        sceNetSocketClose(s);
-        g_status_err = (sr <= 0);
-        snprintf(g_status_msg, sizeof(g_status_msg),
-            sr > 0 ? "WireGuard UDP probe sent to %s:%d." : "WireGuard UDP send failed.",
-            g_cfg.server_ip, g_cfg.server_port);
-        return;
-    }
-
-    int rc = sceNetConnect(s, (const SceNetSockaddr *)&sa, sizeof(sa));
-    if (rc < 0) {
-        sceNetSocketClose(s);
-        g_status_err = true;
-        snprintf(g_status_msg, sizeof(g_status_msg), "Cannot reach %s:%d (start PC bridge / VPN gateway first).", g_cfg.server_ip, g_cfg.server_port);
-        return;
-    }
-    bool hs_ok = false;
-    if (g_cfg.mode == 0) {
-        uint8_t gr[4] = { 0x05, (uint8_t)(g_cfg.username[0] ? 2 : 1), 0x00, 0x02 };
-        int gl = g_cfg.username[0] ? 4 : 3;
-        uint8_t rp[2] = { 0, 0xFF };
-        if (sceNetSend(s, gr, (unsigned)gl, 0) == gl && sceNetRecv(s, rp, 2, 0) == 2 && rp[0] == 0x05) {
-            hs_ok = (rp[1] == 0x00 || rp[1] == 0x02);
-        }
-    } else {
-        const char *req = "CONNECT 1.1.1.1:443 HTTP/1.1\r\nHost: 1.1.1.1:443\r\n\r\n";
-        char rb[128];
-        memset(rb, 0, sizeof(rb));
-        if (sceNetSend(s, req, (unsigned)strlen(req), 0) > 0 && sceNetRecv(s, rb, sizeof(rb) - 1, 0) > 12) {
-            hs_ok = (strstr(rb, " 200") != NULL);
-        }
-    }
-    uint64_t ms = (sceKernelGetProcessTimeWide() - t0) / 1000ULL;
-    sceNetSocketClose(s);
-    g_status_err = !hs_ok;
-    if (hs_ok) {
-        snprintf(g_status_msg, sizeof(g_status_msg), "VPN OK! %s (%s:%d) verified in %llu ms.",
-            g_cfg.profile_name, g_cfg.server_ip, g_cfg.server_port, (unsigned long long)ms);
-    } else {
-        snprintf(g_status_msg, sizeof(g_status_msg), "Reachable (%llu ms) but handshake rejected at %s:%d.",
-            (unsigned long long)ms, g_cfg.server_ip, g_cfg.server_port);
-    }
+    refresh_installed();
+    g_err = false;
+    snprintf(g_status, sizeof(g_status), "VitaVPN desinstalle proprement de ur0:tai/. Appuyez sur START pour redemarrer.");
 }
 
 int main(void) {
@@ -549,42 +256,36 @@ int main(void) {
     sceAppUtilInit(&app_init, &app_boot);
 
     vita2d_init_advanced(2 * 1024 * 1024);
-    vita2d_set_clear_color(RGBA8(8, 14, 26, 255));
-
-    SceCommonDialogConfigParam cd_param;
-    sceCommonDialogConfigParamInit(&cd_param);
-    sceCommonDialogSetConfigParam(&cd_param);
-
-    sceSysmoduleLoadModule(SCE_SYSMODULE_NET);
-    g_net_mem = malloc(512 * 1024);
-    if (g_net_mem) {
-        SceNetInitParam np = { g_net_mem, 512 * 1024, 0 };
-        sceNetInit(&np);
-        sceNetCtlInit();
-    }
+    vita2d_set_clear_color(RGBA8(7, 14, 28, 255));
+    vita2d_set_vblank_wait(1);
 
     vita2d_font *fnt_reg  = vita2d_load_font_file("app0:/assets/fonts/xmb_regular.ttf");
     vita2d_font *fnt_bold = vita2d_load_font_file("app0:/assets/fonts/xmb_bold.ttf");
+    if (!fnt_bold) fnt_bold = fnt_reg;
 
-    cfg_load();
-    scan_profiles();
-    refresh_plugin_status();
+    refresh_installed();
 
-    int page = 0;
     int sel = 0;
+    const int kRows = 5;
     SceCtrlData pad, old_pad;
     memset(&old_pad, 0, sizeof(old_pad));
     float t = 0.0f;
     bool running = true;
 
-    const char *prov_names[5] = {
-        "Tailscale (VitaScale)",
-        "ProtonVPN (VitaProton)",
-        "Custom SOCKS5 VPN",
-        "Custom HTTP Proxy",
-        "WireGuard (.conf Profile)"
+    const char *titles[5] = {
+        "Tailscale",
+        "ProtonVPN",
+        "Tailscale + ProtonVPN (Recommande)",
+        "VPN Personnalise (SOCKS5 / HTTP / WireGuard)",
+        "Desinstaller VitaVPN"
     };
-    const char *mode_names[3] = { "SOCKS5", "HTTP CONNECT", "WireGuard UDP" };
+    const char *descs[5] = {
+        "Installe VitaVPN et selectionne Tailscale dans Parametres -> Reseau -> VPN",
+        "Installe VitaVPN et selectionne ProtonVPN dans Parametres -> Reseau -> VPN",
+        "Installe les deux profils pour basculer librement dans Parametres -> Reseau -> VPN",
+        "Installe VitaVPN en mode serveur personnalise (Options avancees)",
+        "Retire vitavpn.suprx et le menu Parametres -> Reseau -> VPN de ur0:tai/"
+    };
 
     while (running) {
         t += 0.016f;
@@ -592,166 +293,82 @@ int main(void) {
         uint32_t pressed = pad.buttons & ~old_pad.buttons;
         old_pad = pad;
 
-        int kRows = (page == 0) ? 7 : 8;
-        if (pressed & SCE_CTRL_UP)   sel = (sel + kRows - 1) % kRows;
-        if (pressed & SCE_CTRL_DOWN) sel = (sel + 1) % kRows;
-
-        if (page == 0 && sel == 1 && (pressed & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT))) {
-            g_cfg.provider = (pressed & SCE_CTRL_RIGHT) ? ((g_cfg.provider + 1) % 5) : ((g_cfg.provider + 4) % 5);
-            sync_provider_to_active();
-            cfg_save();
-            g_status_err = false;
-            snprintf(g_status_msg, sizeof(g_status_msg), "Active VPN switched to: %s (%s:%d)", prov_names[g_cfg.provider], g_cfg.server_ip, g_cfg.server_port);
-        }
-        if (page == 1 && sel == 4 && g_prof_cnt > 0 && (pressed & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT))) {
-            g_prof_idx = (pressed & SCE_CTRL_RIGHT) ? ((g_prof_idx + 1) % g_prof_cnt) : ((g_prof_idx + g_prof_cnt - 1) % g_prof_cnt);
-        }
-
-        if (pressed & SCE_CTRL_CROSS) {
-            if (page == 0) {
-                if (sel == 0) {
-                    g_cfg.enabled = !g_cfg.enabled;
-                    cfg_save();
-                    g_status_err = false;
-                    snprintf(g_status_msg, sizeof(g_status_msg), "VPN %s (%s).", g_cfg.enabled ? "ENABLED" : "DISABLED", prov_names[g_cfg.provider]);
-                } else if (sel == 1) {
-                    g_cfg.provider = (g_cfg.provider + 1) % 5;
-                    sync_provider_to_active();
-                    cfg_save();
-                    g_status_err = false;
-                    snprintf(g_status_msg, sizeof(g_status_msg), "Active VPN switched to: %s (%s:%d)", prov_names[g_cfg.provider], g_cfg.server_ip, g_cfg.server_port);
-                } else if (sel == 2) {
-                    if (run_ime("Active VPN Gateway IP", g_cfg.server_ip, sizeof(g_cfg.server_ip), false)) {
-                        if (g_cfg.provider == 0) snprintf(g_cfg.ts_ip, sizeof(g_cfg.ts_ip), "%s", g_cfg.server_ip);
-                        else if (g_cfg.provider == 1) snprintf(g_cfg.pv_ip, sizeof(g_cfg.pv_ip), "%s", g_cfg.server_ip);
-                        else snprintf(g_cfg.custom_ip, sizeof(g_cfg.custom_ip), "%s", g_cfg.server_ip);
-                        cfg_save();
-                    }
-                } else if (sel == 3) {
-                    char pbuf[16];
-                    snprintf(pbuf, sizeof(pbuf), "%d", g_cfg.server_port);
-                    if (run_ime("Active VPN Gateway Port", pbuf, sizeof(pbuf), false)) {
-                        int pv = atoi(pbuf);
-                        if (pv > 0 && pv <= 65535) {
-                            g_cfg.server_port = pv;
-                            if (g_cfg.provider == 0) g_cfg.ts_port = pv;
-                            else if (g_cfg.provider == 1) g_cfg.pv_port = pv;
-                            else g_cfg.custom_port = pv;
-                            cfg_save();
-                        }
-                    }
-                } else if (sel == 4) {
-                    test_vpn_connection();
-                    refresh_plugin_status();
-                } else if (sel == 5) {
-                    install_tai_plugin();
-                } else if (sel == 6) {
-                    page = 1;
-                    sel = 0;
-                }
-            } else {
-                if (sel == 0) {
-                    g_cfg.mode = (g_cfg.mode + 1) % 3;
-                    if (g_cfg.provider == 1) g_cfg.pv_mode = (g_cfg.mode == 1) ? 1 : 0;
-                    cfg_save();
-                } else if (sel == 1) {
-                    g_cfg.bypass_lan = !g_cfg.bypass_lan;
-                    cfg_save();
-                } else if (sel == 2) {
-                    if (run_ime("Proxy Username (optional)", g_cfg.username, sizeof(g_cfg.username), false)) cfg_save();
-                } else if (sel == 3) {
-                    if (run_ime("Proxy Password (optional)", g_cfg.password, sizeof(g_cfg.password), true)) cfg_save();
-                } else if (sel == 4) {
-                    if (g_prof_cnt > 0) import_profile(g_profiles[g_prof_idx]);
-                    else { scan_profiles(); snprintf(g_status_msg, sizeof(g_status_msg), "Put .conf files in ux0:data/VitaVPN/profiles/"); }
-                } else if (sel == 5) {
-                    g_cfg.scope_vfin_only = !g_cfg.scope_vfin_only;
-                    cfg_save();
-                } else if (sel == 6) {
-                    uninstall_tai_plugin();
-                } else if (sel == 7) {
-                    page = 0;
-                    sel = 6;
-                }
+        if (!g_done_screen) {
+            if (pressed & SCE_CTRL_UP)   sel = (sel + kRows - 1) % kRows;
+            if (pressed & SCE_CTRL_DOWN) sel = (sel + 1) % kRows;
+            if (pressed & SCE_CTRL_CROSS) {
+                if (sel == 0) install_with_choice(0, 1, "Tailscale");
+                else if (sel == 1) install_with_choice(1, 2, "ProtonVPN");
+                else if (sel == 2) install_with_choice(0, 3, "Tailscale + ProtonVPN");
+                else if (sel == 3) install_with_choice(2, 4, "Custom VPN");
+                else if (sel == 4) uninstall_all();
             }
-        }
-
-        if (pressed & SCE_CTRL_TRIANGLE) { test_vpn_connection(); refresh_plugin_status(); }
-        if (pressed & SCE_CTRL_START) { cfg_save(); scePowerRequestColdReset(); }
-        if (pressed & SCE_CTRL_CIRCLE) {
-            if (page == 1) { page = 0; sel = 6; }
-            else running = false;
+            if (pressed & SCE_CTRL_CIRCLE) running = false;
+            if (pressed & SCE_CTRL_START) scePowerRequestColdReset();
+        } else {
+            if (pressed & SCE_CTRL_START) scePowerRequestColdReset();
+            if (pressed & SCE_CTRL_CIRCLE) running = false;
+            if (pressed & SCE_CTRL_CROSS) g_done_screen = false;
         }
 
         vita2d_start_drawing();
         vita2d_clear_screen();
-        vita2d_draw_rectangle(0, 0, SCREEN_W, SCREEN_H, RGBA8(7, 14, 28, 255));
-        vita2d_draw_rectangle(0, 0, SCREEN_W, 68, RGBA8(14, 30, 62, 240));
-        vita2d_draw_rectangle(0, 68, SCREEN_W, 2, RGBA8(92, 175, 255, 160));
 
-        if (fnt_bold) {
-            vita2d_font_draw_text(fnt_bold, 28, 42, RGBA8(245, 250, 255, 255), 24,
-                page == 0 ? "VitaVPN  -  VPN Manager & Installer" : "VitaVPN  -  Advanced Options");
+        for (int y = 0; y < SCREEN_H; y += 8) {
+            float p = (float)y / (float)SCREEN_H;
+            vita2d_draw_rectangle(0, (float)y, SCREEN_W, 8,
+                RGBA8((uint8_t)(12 - p * 6), (uint8_t)(24 - p * 12), (uint8_t)(52 - p * 24), 255));
         }
+
+        vita2d_draw_rectangle(0, 0, SCREEN_W, 72, RGBA8(10, 22, 46, 240));
+        vita2d_draw_rectangle(0, 72, SCREEN_W, 2, RGBA8(92, 185, 255, 175));
+        if (fnt_bold) vita2d_font_draw_text(fnt_bold, 32, 40, RGBA8(245, 250, 255, 255), 26, "VitaVPN  -  Installateur");
         if (fnt_reg) {
-            char badge[120];
-            snprintf(badge, sizeof(badge), "Plugins: %s  |  %s: %s",
-                (g_plugin_installed && g_tai_registered) ? "OK" : "MISSING",
-                prov_names[g_cfg.provider], g_cfg.enabled ? "ON" : "OFF");
-            vita2d_font_draw_text(fnt_reg, 535, 40,
-                g_cfg.enabled ? RGBA8(120, 245, 165, 255) : RGBA8(255, 195, 115, 255), 15, badge);
+            vita2d_font_draw_text(fnt_reg, 32, 60, RGBA8(165, 205, 245, 235), 14,
+                "Toute la configuration se fait ensuite dans Parametres -> Reseau -> VPN");
+            vita2d_font_draw_text(fnt_bold, 740, 44,
+                g_installed ? RGBA8(120, 245, 165, 255) : RGBA8(255, 205, 120, 255), 16,
+                g_installed ? "Statut: INSTALLE" : "Statut: NON INSTALLE");
         }
 
-        char rows[8][160];
-        if (page == 0) {
-            snprintf(rows[0], 160, "VPN Tunnel:                 %s", g_cfg.enabled ? "[ ON - Active ]" : "[ OFF - Direct ]");
-            snprintf(rows[1], 160, "Active VPN Service:         < %s >", prov_names[g_cfg.provider]);
-            snprintf(rows[2], 160, "Active Gateway IP:          %s", g_cfg.server_ip);
-            snprintf(rows[3], 160, "Active Gateway Port:        %d  (%s)", g_cfg.server_port, mode_names[g_cfg.mode % 3]);
-            snprintf(rows[4], 160, "Test Active VPN Now         (Verify handshake & latency)");
-            snprintf(rows[5], 160, "Install / Update Plugins    (vitavpn + Settings->Network->VPN)");
-            snprintf(rows[6], 160, "Advanced Options  >         (Protocol, Auth, .conf, Scope, Uninstall)");
+        if (!g_done_screen) {
+            if (fnt_bold) vita2d_font_draw_text(fnt_bold, 34, 108, RGBA8(150, 215, 255, 255), 19, "Quel VPN voulez-vous installer ?");
+            float pulse = 0.5f + 0.5f * sinf(t * 3.0f);
+            for (int i = 0; i < kRows; i++) {
+                int y = 124 + i * 64;
+                bool active = (i == sel);
+                uint32_t bg = active ? RGBA8(56, 128, 228, (uint8_t)(145 + pulse * 35)) : RGBA8(14, 26, 52, 190);
+                vita2d_draw_rectangle(32, (float)y, SCREEN_W - 64, 54, bg);
+                if (active) vita2d_draw_rectangle(32, (float)y, 6, 54, RGBA8(130, 225, 255, 255));
+                if (fnt_bold) vita2d_font_draw_text(fnt_bold, 52, y + 24, RGBA8(255, 255, 255, 255), 18, titles[i]);
+                if (fnt_reg)  vita2d_font_draw_text(fnt_reg,  52, y + 44, RGBA8(195, 220, 248, 235), 14, descs[i]);
+            }
         } else {
-            snprintf(rows[0], 160, "Protocol Override:          < %s >", mode_names[g_cfg.mode % 3]);
-            snprintf(rows[1], 160, "Bypass Local LAN:           %s (Tailscale 100.64.x always tunneled)", g_cfg.bypass_lan ? "Yes" : "No (All)");
-            snprintf(rows[2], 160, "Proxy Username:             %s", g_cfg.username[0] ? g_cfg.username : "(none)");
-            snprintf(rows[3], 160, "Proxy Password:             %s", g_cfg.password[0] ? "********" : "(none)");
-            snprintf(rows[4], 160, "Import Profile (.conf):     < %s > (%d found)", g_prof_cnt ? g_profiles[g_prof_idx] : "none", g_prof_cnt);
-            snprintf(rows[5], 160, "taiHEN Target Scope:        %s", g_cfg.scope_vfin_only ? "*VFIN00001 (VitaFin only)" : "*ALL (All PS Vita apps)");
-            snprintf(rows[6], 160, "Uninstall Plugins           (Remove vitavpn + Settings VPN menu)");
-            snprintf(rows[7], 160, "< Back to Main Menu");
-        }
-
-        float pulse = 0.5f + 0.5f * sinf(t * 3.0f);
-        for (int i = 0; i < kRows; i++) {
-            int y = 94 + i * 44;
-            if (i == sel) {
-                vita2d_draw_rectangle(24, y - 6, SCREEN_W - 48, 36, RGBA8(68, 138, 235, (uint8_t)(82 + pulse * 30)));
-                vita2d_draw_rectangle(24, y - 6, 5, 36, RGBA8(130, 210, 255, 255));
-            } else {
-                vita2d_draw_rectangle(24, y - 6, SCREEN_W - 48, 36, RGBA8(14, 24, 46, 175));
+            vita2d_draw_rectangle(48, 120, SCREEN_W - 96, 300, RGBA8(12, 26, 54, 230));
+            vita2d_draw_rectangle(48, 120, SCREEN_W - 96, 4, RGBA8(95, 235, 165, 240));
+            if (fnt_bold) {
+                vita2d_font_draw_text(fnt_bold, 76, 168, RGBA8(120, 250, 175, 255), 24, "Installation terminee !");
+                vita2d_font_draw_textf(fnt_bold, 76, 208, RGBA8(255, 255, 255, 255), 18, "VPN configure : %s", g_chosen_label);
             }
-            vita2d_font *f = (i == sel && fnt_bold) ? fnt_bold : fnt_reg;
-            if (f) {
-                uint32_t col = (i == sel) ? RGBA8(255, 255, 255, 255) : RGBA8(195, 212, 235, 230);
-                vita2d_font_draw_text(f, 40, y + 18, col, 17, rows[i]);
+            if (fnt_reg) {
+                vita2d_font_draw_text(fnt_reg, 76, 250, RGBA8(210, 232, 255, 245), 16, "1. Appuyez sur START pour redemarrer votre PS Vita.");
+                vita2d_font_draw_text(fnt_reg, 76, 282, RGBA8(210, 232, 255, 245), 16, "2. Ouvrez l'app officielle Parametres -> Reseau -> VPN.");
+                vita2d_font_draw_text(fnt_reg, 76, 314, RGBA8(210, 232, 255, 245), 16, "3. Choisissez votre VPN et configurez Tailscale, ProtonVPN ou Options avancees !");
+                vita2d_font_draw_text(fnt_reg, 76, 360, RGBA8(150, 200, 245, 220), 14, "Vous pouvez meme supprimer cette bulle d'installateur apres l'installation.");
             }
         }
 
-        vita2d_draw_rectangle(24, 462, SCREEN_W - 48, 42, RGBA8(14, 24, 44, 235));
-        vita2d_draw_rectangle(24, 462, SCREEN_W - 48, 1, RGBA8(100, 165, 245, 110));
+        vita2d_draw_rectangle(32, 456, SCREEN_W - 64, 40, RGBA8(12, 22, 42, 235));
         if (fnt_reg) {
-            uint32_t scol = g_status_err ? RGBA8(255, 130, 130, 255) : RGBA8(145, 235, 180, 255);
-            vita2d_font_draw_text(fnt_reg, 36, 482, scol, 15, g_status_msg);
-            if (g_last_tun[0]) vita2d_font_draw_text(fnt_reg, 36, 499, RGBA8(165, 200, 240, 220), 13, g_last_tun);
+            vita2d_font_draw_text(fnt_reg, 46, 481, g_err ? RGBA8(255, 130, 130, 255) : RGBA8(145, 240, 185, 255), 15, g_status);
         }
 
-        vita2d_draw_rectangle(0, SCREEN_H - 32, SCREEN_W, 32, RGBA8(0, 0, 0, 185));
+        vita2d_draw_rectangle(0, SCREEN_H - 36, SCREEN_W, 36, RGBA8(0, 0, 0, 195));
         if (fnt_reg) {
-            vita2d_font_draw_text(fnt_reg, 28, SCREEN_H - 10, RGBA8(225, 236, 252, 240), 15,
-                page == 0
-                    ? "X / Left-Right: Select VPN    Triangle: Test    START: Reboot    O: Exit"
-                    : "X: Edit / Action    O: Back to Main Menu    START: Reboot");
+            vita2d_font_draw_text(fnt_reg, 32, SCREEN_H - 12, RGBA8(225, 238, 255, 245), 15,
+                g_done_screen
+                    ? "START: Redemarrer la PS Vita    X: Revenir au choix    O: Quitter"
+                    : "D-Pad: Choisir    X: Installer / Desinstaller    START: Redemarrer    O: Quitter");
         }
 
         vita2d_end_drawing();
@@ -763,7 +380,6 @@ int main(void) {
     if (fnt_bold && fnt_bold != fnt_reg) vita2d_free_font(fnt_bold);
     if (fnt_reg) vita2d_free_font(fnt_reg);
     vita2d_wait_rendering_done();
-    if (g_net_mem) { sceNetCtlTerm(); sceNetTerm(); free(g_net_mem); }
     vita2d_fini();
     sceAppUtilShutdown();
     sceKernelExitProcess(0);
