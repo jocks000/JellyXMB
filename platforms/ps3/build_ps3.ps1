@@ -1,7 +1,13 @@
+param(
+    [string]$Ps3Dev = $env:PS3DEV,
+    [string]$Psl1ght = $env:PSL1GHT
+)
+
 $ErrorActionPreference = 'Stop'
-$ps3dev  = 'D:\VitaFin-Env\ps3dev\ps3dev'
-$psl1ght = 'D:\VitaFin-Env\ps3dev\psl1ght'
-$ppuBin  = "$ps3dev\ppu\bin"
+if (-not $Ps3Dev -or -not $Psl1ght) {
+    throw "Set PS3DEV and PSL1GHT environment variables (or pass -Ps3Dev and -Psl1ght)."
+}
+$ppuBin  = "$Ps3Dev\ppu\bin"
 $root    = (Resolve-Path "$PSScriptRoot\..\..").Path
 $ps3Dir  = "$root\platforms\ps3"
 $build   = "$ps3Dir\build"
@@ -9,19 +15,19 @@ $pkgDir  = "$build\pkg"
 
 New-Item -ItemType Directory -Force -Path $build, "$pkgDir\USRDIR\assets\icons\xmb", "$pkgDir\USRDIR\assets\icons\ui", "$pkgDir\USRDIR\assets\visualizers", "$pkgDir\USRDIR\assets\sounds", "$pkgDir\USRDIR\assets\fonts", "$root\dist" | Out-Null
 
-$env:PATH = "$ppuBin;$ps3dev\bin;D:\VitaFin-Env\ps3dev\MinGW\bin;$env:PATH"
-$env:PS3DEV = $ps3dev
-$env:PSL1GHT = $psl1ght
+$env:PATH = "$ppuBin;$Ps3Dev\bin;$env:PATH"
+$env:PS3DEV = $Ps3Dev
+$env:PSL1GHT = $Psl1ght
 
 $incs = @(
-    "-I$psl1ght\ppu\include",
-    "-I$ps3dev\portlibs\ppu\include",
-    "-I$ps3dev\portlibs\ppu\include\freetype",
+    "-I$Psl1ght\ppu\include",
+    "-I$Ps3Dev\portlibs\ppu\include",
+    "-I$Ps3Dev\portlibs\ppu\include\freetype",
     "-I$root\third_party\cjson"
 )
 $libDirs = @(
-    "-L$psl1ght\ppu\lib",
-    "-L$ps3dev\portlibs\ppu\lib"
+    "-L$Psl1ght\ppu\lib",
+    "-L$Ps3Dev\portlibs\ppu\lib"
 )
 $libs = @(
     '-ltiny3d', '-lfont', '-lspu_sound', '-lcurl', '-lpng', '-lfreetype', '-lz',
@@ -34,16 +40,17 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & "$ppuBin\ppu-gcc.exe" -O2 @incs -c "$root\third_party\cjson\cJSON.c" -o "$build\cJSON.o"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-& "$ppuBin\ppu-gcc.exe" -B"$psl1ght\ppu\lib" -mcpu=cell "$build\main_ps3.o" "$build\cJSON.o" @libDirs @libs -o "$build\jellyxmb_ps3.elf"
+& "$ppuBin\ppu-gcc.exe" -B"$Psl1ght\ppu\lib" -mcpu=cell "$build\main_ps3.o" "$build\cJSON.o" @libDirs @libs -o "$build\jellyxmb_ps3.elf"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-$pyExe = 'D:\VitaFin-Env\ps3dev\MinGW\Python27\python.exe'
+$pyCmd = Get-Command python -ErrorAction SilentlyContinue
+$pyExe = if ($pyCmd) { $pyCmd.Source } else { "" }
 
 Write-Host '[2/4] Signing EBOOT.BIN...'
-& "$ps3dev\bin\sprxlinker.exe" "$build\jellyxmb_ps3.elf"
-& "$ps3dev\bin\scetool.exe" -0 SELF -1 TRUE -s FALSE -2 04 -3 1070000052000001 -4 01000002 -5 NPDRM -6 0003004000000000 -A 0001000000000000 -b FREE -c FREE -d "UP0001-VFIN00001_00-0000111122223333" -e "$build\jellyxmb_ps3.elf" "$pkgDir\USRDIR\EBOOT.BIN"
-if ($LASTEXITCODE -ne 0 -or -not (Test-Path "$pkgDir\USRDIR\EBOOT.BIN")) {
-    & $pyExe "$ps3dev\bin\fself.py" -n "$build\jellyxmb_ps3.elf" "$pkgDir\USRDIR\EBOOT.BIN"
+& "$Ps3Dev\bin\sprxlinker.exe" "$build\jellyxmb_ps3.elf"
+& "$Ps3Dev\bin\scetool.exe" -0 SELF -1 TRUE -s FALSE -2 04 -3 1070000052000001 -4 01000002 -5 NPDRM -6 0003004000000000 -A 0001000000000000 -b FREE -c FREE -d "UP0001-JXMB00001_00-0000111122223333" -e "$build\jellyxmb_ps3.elf" "$pkgDir\USRDIR\EBOOT.BIN"
+if (($LASTEXITCODE -ne 0 -or -not (Test-Path "$pkgDir\USRDIR\EBOOT.BIN")) -and $pyExe) {
+    & $pyExe "$Ps3Dev\bin\fself.py" -n "$build\jellyxmb_ps3.elf" "$pkgDir\USRDIR\EBOOT.BIN"
 }
 if (-not (Test-Path "$pkgDir\USRDIR\EBOOT.BIN")) { exit 1 }
 
@@ -61,17 +68,14 @@ $sfoXml = @"
 	<value name="RESOLUTION" type="integer">63</value>
 	<value name="SOUND_FORMAT" type="integer">279</value>
 	<value name="TITLE" type="string">JellyXMB 1080p</value>
-	<value name="TITLE_ID" type="string">VFIN00001</value>
+	<value name="TITLE_ID" type="string">JXMB00001</value>
 	<value name="VERSION" type="string">01.00</value>
 </sfo>
 "@
 [System.IO.File]::WriteAllText("$build\sfo.xml", $sfoXml, (New-Object System.Text.UTF8Encoding($false)))
 
-$pyExe = Get-ChildItem 'D:\VitaFin-Env\ps3dev\MinGW' -Recurse -Filter 'python.exe' -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
-if (-not $pyExe) { $pyExe = 'D:\VitaFin-Env\msys2\msys64\usr\bin\python.exe' }
-
 Add-Type -AssemblyName System.Drawing
-$bg = [System.Drawing.Image]::FromFile("$root\sce_sys\pic0.png")
+$bg = [System.Drawing.Image]::FromFile("$root\sce_sys\livearea\contents\bg.png")
 $logo = [System.Drawing.Image]::FromFile("$root\assets\icons\ui\gameboot_logo.png")
 $i0 = New-Object System.Drawing.Bitmap(320, 176)
 $g = [System.Drawing.Graphics]::FromImage($i0)
@@ -95,13 +99,13 @@ Copy-Item "$root\assets\sounds\*.wav" "$pkgDir\USRDIR\assets\sounds\" -Force
 Copy-Item "$root\assets\fonts\xmb_regular.ttf" "$pkgDir\USRDIR\assets\fonts\" -Force
 
 if ($pyExe -and (Test-Path $pyExe)) {
-    & $pyExe "$ps3dev\bin\sfo.py" --title "JellyXMB 1080p" --appid "VFIN00001" -f "$build\sfo.xml" "$pkgDir\PARAM.SFO"
+    & $pyExe "$Ps3Dev\bin\sfo.py" --title "JellyXMB 1080p" --appid "JXMB00001" -f "$build\sfo.xml" "$pkgDir\PARAM.SFO"
     Write-Host '[4/4] Packaging JellyXMB-PS3-1080p.pkg...'
     Push-Location $build
-    & $pyExe "$ps3dev\bin\pkg.py" --contentid "UP0001-VFIN00001_00-0000111122223333" "pkg/" "$root\dist\JellyXMB-PS3-1080p.pkg"
+    & $pyExe "$Ps3Dev\bin\pkg.py" --contentid "UP0001-JXMB00001_00-0000111122223333" "pkg/" "$root\dist\JellyXMB-PS3-1080p.pkg"
     Pop-Location
-    if (Test-Path "$ps3dev\bin\package_finalize.exe") {
-        & "$ps3dev\bin\package_finalize.exe" "$root\dist\JellyXMB-PS3-1080p.pkg"
+    if (Test-Path "$Ps3Dev\bin\package_finalize.exe") {
+        & "$Ps3Dev\bin\package_finalize.exe" "$root\dist\JellyXMB-PS3-1080p.pkg"
     }
 }
 Get-Item "$pkgDir\USRDIR\EBOOT.BIN", "$root\dist\JellyXMB-PS3-1080p.pkg" -ErrorAction SilentlyContinue | Select-Object FullName, @{N='KB';E={[math]::Round($_.Length/1KB,1)}} | Format-Table -AutoSize

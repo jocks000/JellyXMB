@@ -8,7 +8,7 @@ VitaVPN consists of three tiny components working together:
 
 | Component | Target | Size | Role |
 | :--- | :--- | :--- | :--- |
-| **`vitavpn.suprx`** | `ur0:tai/` (`*ALL`) | `~33 KB` (`-nostdlib`) | Intercepts `SceNet` TCP calls in Vita apps & tunnels traffic over **WireGuard (`mode=2`)**, **Tailscale Direct/DERP (`mode=3`)**, **SOCKS5 (`mode=0`)**, or **HTTP CONNECT (`mode=1`)**. |
+| **`vitavpn.suprx`** | `ur0:tai/` (`*ALL`) | `~30 KB` (`-nostdlib`) | Intercepts `SceNet` TCP calls in Vita apps & tunnels traffic over **WireGuard (`mode=2`)**, **Tailscale Direct/DERP (`mode=3`)**, **SOCKS5 (`mode=0`)**, or **HTTP CONNECT (`mode=1`)**. |
 | **`vitavpn_settings.suprx`** | `ur0:tai/` (`*NPXS10015`) | `~13 KB` (`-nostdlib`) | Injects a native **Settings → Network → VPN** menu directly into Sony's official Settings app (`network_settings_plugin`). |
 | **`VitaVPN-Installer.vpk`** | `ux0:app/VVPN00001` | `~850 KB` | One-click taiHEN installer, one-time QR portal (`:8099`) for WireGuard `.conf` (ProtonVPN/Mullvad/NordLynx), and **direct Tailscale `ts2021` OAuth QR login** (Google/GitHub/Apple/Microsoft) + `/machine/map` peer sync. |
 
@@ -131,7 +131,7 @@ Hooks `SceSettings` (`0xCAE9ACE6` load/unload, `0x3D643CE8` XML loader, `0x4D9A9
 
 ## 5. Hard-Won PS Vita Real-Hardware Lessons (Must-Read for Vita Devs!)
 
-If you build PS Vita networking plugins or VPN apps, follow these rules to avoid real-hardware crashes that **never reproduce in Vita3K**:
+If you build PS Vita networking plugins or VPN apps, follow these rules to avoid real-hardware crashes that **never show up in emulators**:
 
 1. **Always compile with `-O2 -fno-tree-vectorize`**: GCC 15 auto-vectorizes loops into ARM NEON `vld1.64 {..}, [rX:64]` instructions that throw a hardware **Data Abort (`C2-12828-1`)** on unaligned 4-byte stack/heap addresses. Audit every binary with:
    ```bash

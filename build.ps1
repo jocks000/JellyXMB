@@ -1,20 +1,16 @@
 param(
     [switch]$Clean,
-    [string]$EnvRoot = "C:\Users\Public\VitaSDK-Env"
+    [string]$VitaSdk = $env:VITASDK
 )
 
 $ErrorActionPreference = "Stop"
 
-$vitasdk = Join-Path $EnvRoot "vitasdk"
-$cmakeDir = Get-ChildItem (Join-Path $EnvRoot "tools\cmake") -Directory | Select-Object -First 1
-$ninjaDir = Join-Path $EnvRoot "tools\ninja"
-
-if (-not (Test-Path "$vitasdk\bin\arm-vita-eabi-gcc.exe")) {
-    throw "VitaSDK introuvable dans $vitasdk"
+if (-not $VitaSdk -or -not (Test-Path "$VitaSdk\bin\arm-vita-eabi-gcc.exe")) {
+    throw "VITASDK introuvable. Definissez la variable d'environnement VITASDK ou passez -VitaSdk <chemin>."
 }
 
-$env:VITASDK = ($vitasdk -replace '\\', '/')
-$env:PATH = "$vitasdk\bin;$($cmakeDir.FullName)\bin;$ninjaDir;$env:PATH"
+$env:VITASDK = ($VitaSdk -replace '\\', '/')
+$env:PATH = "$VitaSdk\bin;$env:PATH"
 
 $buildDir = Join-Path $PSScriptRoot "build"
 if ($Clean -and (Test-Path $buildDir)) {
