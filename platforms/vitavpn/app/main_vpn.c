@@ -547,10 +547,15 @@ static int parse_and_save_map_response(char *raw, int raw_len, const uint8_t mac
             const char *ep2 = (ep_lan[0] && ep_wan[0]) ? ep_wan : "";
 
             int derp = 0;
-            cJSON *dj = cJSON_GetObjectItemCaseSensitive(pr, "DERP");
-            if (cJSON_IsString(dj)) {
-                const char *col = strrchr(dj->valuestring, ':');
-                if (col) derp = atoi(col + 1);
+            cJSON *hd = cJSON_GetObjectItemCaseSensitive(pr, "HomeDERP");
+            if (cJSON_IsNumber(hd) && hd->valueint > 0) {
+                derp = hd->valueint;
+            } else {
+                cJSON *dj = cJSON_GetObjectItemCaseSensitive(pr, "DERP");
+                if (cJSON_IsString(dj)) {
+                    const char *col = strrchr(dj->valuestring, ':');
+                    if (col) derp = atoi(col + 1);
+                }
             }
             char dip[24] = "176.58.90.147", dhost[40] = "derp18b.tailscale.com";
             if (dregs && derp > 0) {
@@ -772,19 +777,28 @@ static int ts_auth_thread(SceSize args, void *argp) {
         if (stun_ep[0]) snprintf(ep_json, sizeof(ep_json), "[\"%s\",\"%s:41641\"]", stun_ep, g_vita_ip);
         else snprintf(ep_json, sizeof(ep_json), "[\"%s:41641\"]", g_vita_ip);
 
-        snprintf(jreq, sizeof(jreq),
-            "{\"Version\":109,\"NodeKey\":\"nodekey:%s\",\"Stream\":true,\"KeepAlive\":true,\"OmitPeers\":false,\"Compress\":\"\",\"ReadOnly\":false,\"Endpoints\":%s,\"Hostinfo\":{\"Hostname\":\"psvita\",\"OS\":\"psvita\",\"OSVersion\":\"3.65\",\"NetInfo\":{\"PreferredDERP\":18,\"UDP\":true}}}",
-            node_hex, ep_json);
+        uint8_t disco_pub[32];
+        wg_x25519_base(disco_pub, mach_priv);
+        char disco_hex[65];
+        ts_hex_encode(disco_hex, disco_pub, 32);
 
-        rl = ts_h2_post_map_stream(nc, "unused", "/machine/map", jreq, resp_buf, 131072, &hst);
+        char mreq[896];
+        snprintf(mreq, sizeof(mreq),
+            "{\"Version\":109,\"NodeKey\":\"nodekey:%s\",\"DiscoKey\":\"discokey:%s\",\"Stream\":false,\"OmitPeers\":false,\"Compress\":\"\",\"ReadOnly\":false,\"Endpoints\":%s,\"Hostinfo\":{\"Hostname\":\"psvita\",\"OS\":\"psvita\",\"OSVersion\":\"3.65\",\"NetInfo\":{\"PreferredDERP\":18,\"UDP\":true,\"DERPLatency\":{\"18-v4\":0.05}}}}",
+            node_hex, disco_hex, ep_json);
+
+        rl = ts_h2_post_json(nc, "unused", "/machine/map", mreq, resp_buf, 131072, &hst);
         int pcnt = (rl > 0 && hst == 200) ? parse_and_save_map_response(resp_buf, rl, mach_priv, node_priv) : -1;
-        if (pcnt > 0 && g_ts_peers[0].derp > 0 && g_ts_peers[0].derp != 18) {
-            snprintf(jreq, sizeof(jreq),
-                "{\"Version\":109,\"NodeKey\":\"nodekey:%s\",\"Stream\":true,\"KeepAlive\":true,\"OmitPeers\":true,\"Compress\":\"\",\"ReadOnly\":false,\"Endpoints\":%s,\"Hostinfo\":{\"Hostname\":\"psvita\",\"OS\":\"psvita\",\"OSVersion\":\"3.65\",\"NetInfo\":{\"PreferredDERP\":%d,\"UDP\":true}}}",
-                node_hex, ep_json, g_ts_peers[0].derp);
-            ts_h2_post_map_stream(nc, "unused", "/machine/map", jreq, resp_buf, 16384, &hst);
-        }
         if (pcnt >= 0) {
+            int pref_derp = 18;
+            for (int i = 0; i < g_ts_peer_cnt; i++) {
+                if (g_ts_peers[i].derp > 0) { pref_derp = g_ts_peers[i].derp; break; }
+            }
+            snprintf(mreq, sizeof(mreq),
+                "{\"Version\":109,\"NodeKey\":\"nodekey:%s\",\"DiscoKey\":\"discokey:%s\",\"Stream\":true,\"KeepAlive\":true,\"OmitPeers\":true,\"Compress\":\"\",\"ReadOnly\":false,\"Endpoints\":%s,\"Hostinfo\":{\"Hostname\":\"psvita\",\"OS\":\"psvita\",\"OSVersion\":\"3.65\",\"NetInfo\":{\"PreferredDERP\":%d,\"UDP\":true,\"DERPLatency\":{\"%d-v4\":0.05}}}}",
+                node_hex, disco_hex, ep_json, pref_derp, pref_derp);
+            ts_h2_post_map_stream(nc, "unused", "/machine/map", mreq, resp_buf, 16384, &hst);
+
             g_ts_state = 3;
             g_err = false;
             snprintf(g_ts_msg, sizeof(g_ts_msg), "TAILSCALE ACTIF : %s (%s) - %d appareil(s) !",
