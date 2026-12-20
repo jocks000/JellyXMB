@@ -18,6 +18,7 @@ set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -nostdlib -Wl,--gc-section
 
 add_executable(${PROJECT_NAME}
   vitavpn_plugin.c
+  wg_core.c
 )
 
 target_link_libraries(${PROJECT_NAME}
@@ -26,6 +27,7 @@ target_link_libraries(${PROJECT_NAME}
   SceIofilemgr_stub
   SceAppMgr_stub
   SceNet_stub_weak
+  SceRtc_stub_weak
 )
 
 add_custom_command(

@@ -7,7 +7,7 @@ Multi-platform **PlayStation 3 XMB (XrossMediaBar)** **Jellyfin** client + **PS 
 | Platform | Target | Location |
 |---|---|---|
 | **PlayStation Vita** | Native C / VitaSDK (`720p`, `stb_image`, `sceAvPlayer` + `vita2d`, 7 languages) | [src/](src/), [CMakeLists.txt](CMakeLists.txt), [build.ps1](build.ps1) |
-| **VitaVPN (PS Vita)** | Single `.VPK` installer (`VVPN00001`) + built-in wireless Phone QR Web Portal (`:8099`) + `vitavpn.suprx` (`*ALL`) + `vitavpn_settings.suprx` (`*NPXS10015`, **Settings -> Network -> VPN**) + **VitaVPN-Phone.apk** Android hotspot relay (100% PC-free Tailscale & ProtonVPN!) | [platforms/vitavpn/](platforms/vitavpn/) |
+| **VitaVPN (PS Vita)** | **100% Standalone PS Vita WireGuard (`Noise_IKpsk2` + X25519 + BLAKE2s + ChaCha20-Poly1305 + userspace IPv4/TCP)** inside `vitavpn.suprx` (`*ALL`) + `vitavpn_settings.suprx` (`*NPXS10015`, **Settings -> Network -> VPN**) + single `.VPK` installer (`VVPN00001`) with one-time phone QR `.conf` setup (`:8099`) — **ZERO PC, ZERO phone relay required!** | [platforms/vitavpn/](platforms/vitavpn/) |
 | **Windows Native PC** | Native C / SDL2 / Cairo / mpv (`1080p`, 7 languages) | [platforms/pc-linux/](platforms/pc-linux/) |
 | **Linux Bootable ISO** | Debian 13 + KDE Plasma 6 live/installable `1080p` ISO (auto-fullscreen VitaFin + disk installer with EFI & user data partition) | [platforms/pc-linux/linux-iso/](platforms/pc-linux/linux-iso/) |
 | **Android TV** | Kotlin / Media3 ExoPlayer (`1080p`, Leanback D-pad XMB, 7 languages) | [platforms/android-tv/](platforms/android-tv/) |

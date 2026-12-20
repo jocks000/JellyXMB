@@ -5,19 +5,32 @@
 #include <psp2/kernel/modulemgr.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/net/net.h>
+#include <psp2/rtc.h>
 #include <taihen.h>
 
 #include <stdint.h>
 #include <string.h>
 
+#include "wg_core.h"
+
 #define SCENET_LIB_NID       0x6BF8B2A2u
 #define SCENET_SOCKET_NID    0xF084FCE3u
 #define SCENET_CONNECT_NID   0x11E5B6F6u
+#define SCENET_SEND_NID      0xE3DD8CD9u
+#define SCENET_RECV_NID      0x023643B7u
 #define SCENET_CLOSE_NID     0x29822B4Du
 
 #define VPN_CFG_PATH         "ux0:data/VitaVPN/config.ini"
 #define VPN_LOG_PATH         "ux0:data/VitaVPN/last_tunnel.txt"
 #define MAX_TRACKED_SOCKS    64
+#define MAX_WG_CONNS         4
+#define WG_RX_BUF_SZ         16384
+
+#define TCP_FIN 0x01
+#define TCP_SYN 0x02
+#define TCP_RST 0x04
+#define TCP_PSH 0x08
+#define TCP_ACK 0x10
 
 typedef struct {
     int      enabled;
@@ -28,19 +41,50 @@ typedef struct {
     char     proxy_ip_str[32];
     char     username[64];
     char     password[64];
+    char     wg_priv_b64[64];
+    char     wg_pub_b64[64];
+    char     wg_psk_b64[64];
+    uint32_t wg_addr_be;
 } VpnPluginCfg;
+
+typedef struct {
+    int      in_use;
+    int      app_sock;
+    uint32_t dst_ip_be;
+    uint16_t dst_port;
+    uint16_t src_port;
+    uint32_t seq;
+    uint32_t ack;
+    uint16_t ip_id;
+    int      closed;
+    uint8_t  rx_buf[WG_RX_BUF_SZ];
+    size_t   rx_head;
+    size_t   rx_tail;
+} WgTcpConn;
 
 static SceUID g_hook_socket  = -1;
 static SceUID g_hook_connect = -1;
+static SceUID g_hook_send    = -1;
+static SceUID g_hook_recv    = -1;
 static SceUID g_hook_close   = -1;
 static tai_hook_ref_t g_ref_socket;
 static tai_hook_ref_t g_ref_connect;
+static tai_hook_ref_t g_ref_send;
+static tai_hook_ref_t g_ref_recv;
 static tai_hook_ref_t g_ref_close;
 
 static int          g_tcp_socks[MAX_TRACKED_SOCKS];
 static VpnPluginCfg g_cfg;
 static uint64_t     g_last_cfg_us = 0;
 static uint32_t     g_tunnel_cnt  = 0;
+
+static WgSession    g_wg;
+static int          g_wg_udp      = -1;
+static uint64_t     g_wg_hs_us    = 0;
+static uint32_t     g_wg_ep_ip    = 0;
+static uint16_t     g_wg_ep_port  = 0;
+static uint16_t     g_wg_next_port = 41000;
+static WgTcpConn    g_wg_conns[MAX_WG_CONNS];
 
 static void zmem(void *p, size_t n) {
     uint8_t *b = (uint8_t *)p;
@@ -82,7 +126,8 @@ static int parse_ipv4(const char *s, uint32_t *out_be) {
         }
         parts[idx++] = v;
         if (*p == '.') p++;
-        else if (*p != '\0') return 0;
+        else if (*p == '/' || *p == '\0') break;
+        else return 0;
     }
     if (idx != 4) return 0;
     *out_be = (parts[0]) | (parts[1] << 8) | (parts[2] << 16) | (parts[3] << 24);
@@ -103,11 +148,12 @@ static void cfg_reload(void) {
 
     zmem(&g_cfg, sizeof(g_cfg));
     g_cfg.bypass_lan = 1;
+    parse_ipv4("10.2.0.2", &g_cfg.wg_addr_be);
 
     SceUID fd = sceIoOpen(VPN_CFG_PATH, SCE_O_RDONLY, 0);
     if (fd < 0) return;
 
-    char buf[768];
+    char buf[1536];
     SceSSize rd = sceIoRead(fd, buf, sizeof(buf) - 1);
     sceIoClose(fd);
     if (rd <= 0) return;
@@ -120,14 +166,11 @@ static void cfg_reload(void) {
         if (*p) *p++ = '\0';
         while (*p == '\n' || *p == '\r') p++;
         if (line[0] == '\0' || line[0] == '#' || line[0] == ';') continue;
-
         char *eq = line;
         while (*eq && *eq != '=') eq++;
         if (*eq != '=') continue;
         *eq = '\0';
-        const char *k = line;
-        const char *v = eq + 1;
-
+        const char *k = line, *v = eq + 1;
         if (seq(k, "enabled")) g_cfg.enabled = parse_int(v);
         else if (seq(k, "mode")) g_cfg.mode = parse_int(v);
         else if (seq(k, "bypass_lan")) g_cfg.bypass_lan = parse_int(v);
@@ -135,6 +178,10 @@ static void cfg_reload(void) {
         else if (seq(k, "server_port")) g_cfg.proxy_port = (uint16_t)parse_int(v);
         else if (seq(k, "username")) scpy(g_cfg.username, sizeof(g_cfg.username), v);
         else if (seq(k, "password")) scpy(g_cfg.password, sizeof(g_cfg.password), v);
+        else if (seq(k, "wg_privkey")) scpy(g_cfg.wg_priv_b64, sizeof(g_cfg.wg_priv_b64), v);
+        else if (seq(k, "wg_pubkey")) scpy(g_cfg.wg_pub_b64, sizeof(g_cfg.wg_pub_b64), v);
+        else if (seq(k, "wg_psk")) scpy(g_cfg.wg_psk_b64, sizeof(g_cfg.wg_psk_b64), v);
+        else if (seq(k, "wg_address")) parse_ipv4(v, &g_cfg.wg_addr_be);
     }
 }
 
@@ -152,20 +199,20 @@ static int is_bypass_ip(uint32_t ip_be) {
     return 0;
 }
 
-static int send_all(int s, const uint8_t *buf, int len) {
+static int send_all_raw(int s, const uint8_t *buf, int len) {
     int sent = 0;
     while (sent < len) {
-        int r = sceNetSend(s, buf + sent, (unsigned int)(len - sent), 0);
+        int r = TAI_CONTINUE(int, g_ref_send, s, buf + sent, (unsigned int)(len - sent), 0);
         if (r <= 0) return -1;
         sent += r;
     }
     return 0;
 }
 
-static int recv_exact(int s, uint8_t *buf, int len) {
+static int recv_all_raw(int s, uint8_t *buf, int len) {
     int got = 0;
     while (got < len) {
-        int r = sceNetRecv(s, buf + got, (unsigned int)(len - got), 0);
+        int r = TAI_CONTINUE(int, g_ref_recv, s, buf + got, (unsigned int)(len - got), 0);
         if (r <= 0) return -1;
         got += r;
     }
@@ -176,182 +223,381 @@ static int socks5_handshake(int s, uint32_t dst_ip_be, uint16_t dst_port_be) {
     int has_auth = (g_cfg.username[0] != '\0');
     uint8_t greet[4];
     int glen = 0;
-    greet[glen++] = 0x05;
-    if (has_auth) {
-        greet[glen++] = 0x02;
-        greet[glen++] = 0x00;
-        greet[glen++] = 0x02;
-    } else {
-        greet[glen++] = 0x01;
-        greet[glen++] = 0x00;
-    }
-    if (send_all(s, greet, glen) < 0) return -1;
-
-    uint8_t resp[2];
-    if (recv_exact(s, resp, 2) < 0) return -1;
-    if (resp[0] != 0x05) return -1;
-
-    if (resp[1] == 0x02) {
-        size_t ul = slen(g_cfg.username);
-        size_t pl = slen(g_cfg.password);
+    greet[0] = 0x05;
+    if (has_auth) { greet[1] = 2; greet[2] = 0x00; greet[3] = 0x02; glen = 4; }
+    else { greet[1] = 1; greet[2] = 0x00; glen = 3; }
+    if (send_all_raw(s, greet, glen) < 0) return -1;
+    uint8_t rep[2];
+    if (recv_all_raw(s, rep, 2) < 0 || rep[0] != 0x05) return -1;
+    if (rep[1] == 0x02) {
+        if (!has_auth) return -1;
+        size_t ul = slen(g_cfg.username), pl = slen(g_cfg.password);
         if (ul > 63 || pl > 63) return -1;
         uint8_t abuf[132];
-        int ap = 0;
-        abuf[ap++] = 0x01;
-        abuf[ap++] = (uint8_t)ul;
-        for (size_t i = 0; i < ul; i++) abuf[ap++] = (uint8_t)g_cfg.username[i];
-        abuf[ap++] = (uint8_t)pl;
-        for (size_t i = 0; i < pl; i++) abuf[ap++] = (uint8_t)g_cfg.password[i];
-        if (send_all(s, abuf, ap) < 0) return -1;
-        uint8_t aresp[2];
-        if (recv_exact(s, aresp, 2) < 0 || aresp[1] != 0x00) return -1;
-    } else if (resp[1] != 0x00) {
+        abuf[0] = 0x01; abuf[1] = (uint8_t)ul;
+        sceClibMemcpy(abuf + 2, g_cfg.username, ul);
+        abuf[2 + ul] = (uint8_t)pl;
+        sceClibMemcpy(abuf + 3 + ul, g_cfg.password, pl);
+        if (send_all_raw(s, abuf, (int)(3 + ul + pl)) < 0) return -1;
+        uint8_t arep[2];
+        if (recv_all_raw(s, arep, 2) < 0 || arep[1] != 0x00) return -1;
+    } else if (rep[1] != 0x00) {
         return -1;
     }
-
     uint8_t req[10];
-    req[0] = 0x05;
-    req[1] = 0x01;
-    req[2] = 0x00;
-    req[3] = 0x01;
+    req[0] = 0x05; req[1] = 0x01; req[2] = 0x00; req[3] = 0x01;
     req[4] = (uint8_t)(dst_ip_be & 0xFFu);
     req[5] = (uint8_t)((dst_ip_be >> 8) & 0xFFu);
     req[6] = (uint8_t)((dst_ip_be >> 16) & 0xFFu);
     req[7] = (uint8_t)((dst_ip_be >> 24) & 0xFFu);
     req[8] = (uint8_t)(dst_port_be & 0xFFu);
     req[9] = (uint8_t)((dst_port_be >> 8) & 0xFFu);
-    if (send_all(s, req, 10) < 0) return -1;
-
-    uint8_t hdr[4];
-    if (recv_exact(s, hdr, 4) < 0) return -1;
-    if (hdr[0] != 0x05 || hdr[1] != 0x00) return -1;
-
-    uint8_t sink[260];
-    if (hdr[3] == 0x01) {
-        if (recv_exact(s, sink, 6) < 0) return -1;
-    } else if (hdr[3] == 0x03) {
+    if (send_all_raw(s, req, 10) < 0) return -1;
+    uint8_t cr[4];
+    if (recv_all_raw(s, cr, 4) < 0 || cr[0] != 0x05 || cr[1] != 0x00) return -1;
+    uint8_t skip[260];
+    if (cr[3] == 0x01) { if (recv_all_raw(s, skip, 6) < 0) return -1; }
+    else if (cr[3] == 0x03) {
         uint8_t dl = 0;
-        if (recv_exact(s, &dl, 1) < 0) return -1;
-        if (recv_exact(s, sink, (int)dl + 2) < 0) return -1;
-    } else if (hdr[3] == 0x04) {
-        if (recv_exact(s, sink, 18) < 0) return -1;
-    }
+        if (recv_all_raw(s, &dl, 1) < 0) return -1;
+        if (recv_all_raw(s, skip, (int)dl + 2) < 0) return -1;
+    } else if (cr[3] == 0x04) { if (recv_all_raw(s, skip, 18) < 0) return -1; }
+    else return -1;
     return 0;
 }
 
-static void b64_encode(const uint8_t *in, size_t len, char *out) {
-    static const char kT[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    size_t j = 0;
-    for (size_t i = 0; i < len; i += 3) {
-        uint32_t v = ((uint32_t)in[i]) << 16;
-        if (i + 1 < len) v |= ((uint32_t)in[i + 1]) << 8;
-        if (i + 2 < len) v |= (uint32_t)in[i + 2];
-        out[j++] = kT[(v >> 18) & 63u];
-        out[j++] = kT[(v >> 12) & 63u];
-        out[j++] = (i + 1 < len) ? kT[(v >> 6) & 63u] : '=';
-        out[j++] = (i + 2 < len) ? kT[v & 63u] : '=';
+static size_t b64_encode(const uint8_t *in, size_t len, char *out) {
+    static const char tbl[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    size_t i = 0, o = 0;
+    while (i < len) {
+        uint32_t a = in[i++];
+        uint32_t b = (i < len) ? in[i++] : 0;
+        uint32_t c = (i < len) ? in[i++] : 0;
+        uint32_t tri = (a << 16) | (b << 8) | c;
+        out[o++] = tbl[(tri >> 18) & 63];
+        out[o++] = tbl[(tri >> 12) & 63];
+        out[o++] = (i > len + 1) ? '=' : tbl[(tri >> 6) & 63];
+        out[o++] = (i > len) ? '=' : tbl[tri & 63];
     }
-    out[j] = '\0';
+    if (len % 3 == 1) { out[o - 2] = '='; out[o - 1] = '='; }
+    else if (len % 3 == 2) { out[o - 1] = '='; }
+    out[o] = '\0';
+    return o;
 }
 
 static int http_connect_handshake(int s, uint32_t dst_ip_be, uint16_t dst_port_be) {
     uint16_t port = (uint16_t)(((dst_port_be & 0xFFu) << 8) | ((dst_port_be >> 8) & 0xFFu));
-    char req[384];
-    int n = 0;
+    char req[320];
+    int len = sceClibSnprintf(req, sizeof(req),
+        "CONNECT %u.%u.%u.%u:%u HTTP/1.1\r\nHost: %u.%u.%u.%u:%u\r\n",
+        dst_ip_be & 0xFFu, (dst_ip_be >> 8) & 0xFFu, (dst_ip_be >> 16) & 0xFFu, (dst_ip_be >> 24) & 0xFFu, port,
+        dst_ip_be & 0xFFu, (dst_ip_be >> 8) & 0xFFu, (dst_ip_be >> 16) & 0xFFu, (dst_ip_be >> 24) & 0xFFu, port);
     if (g_cfg.username[0]) {
-        char raw_cred[132], b64[192];
-        int cl = sceClibSnprintf(raw_cred, sizeof(raw_cred), "%s:%s", g_cfg.username, g_cfg.password);
-        b64_encode((const uint8_t *)raw_cred, (size_t)cl, b64);
-        n = sceClibSnprintf(req, sizeof(req),
-            "CONNECT %u.%u.%u.%u:%u HTTP/1.1\r\nHost: %u.%u.%u.%u:%u\r\nProxy-Authorization: Basic %s\r\n\r\n",
-            dst_ip_be & 255u, (dst_ip_be >> 8) & 255u, (dst_ip_be >> 16) & 255u, (dst_ip_be >> 24) & 255u, port,
-            dst_ip_be & 255u, (dst_ip_be >> 8) & 255u, (dst_ip_be >> 16) & 255u, (dst_ip_be >> 24) & 255u, port, b64);
-    } else {
-        n = sceClibSnprintf(req, sizeof(req),
-            "CONNECT %u.%u.%u.%u:%u HTTP/1.1\r\nHost: %u.%u.%u.%u:%u\r\n\r\n",
-            dst_ip_be & 255u, (dst_ip_be >> 8) & 255u, (dst_ip_be >> 16) & 255u, (dst_ip_be >> 24) & 255u, port,
-            dst_ip_be & 255u, (dst_ip_be >> 8) & 255u, (dst_ip_be >> 16) & 255u, (dst_ip_be >> 24) & 255u, port);
+        char up[132], b64[184];
+        int upl = sceClibSnprintf(up, sizeof(up), "%s:%s", g_cfg.username, g_cfg.password);
+        b64_encode((const uint8_t *)up, (size_t)upl, b64);
+        len += sceClibSnprintf(req + len, sizeof(req) - (size_t)len, "Proxy-Authorization: Basic %s\r\n", b64);
     }
-    if (send_all(s, (const uint8_t *)req, n) < 0) return -1;
-
-    char resp[512];
+    len += sceClibSnprintf(req + len, sizeof(req) - (size_t)len, "\r\n");
+    if (send_all_raw(s, (const uint8_t *)req, len) < 0) return -1;
+    char resp[256];
     int got = 0;
     while (got < (int)sizeof(resp) - 1) {
-        int r = sceNetRecv(s, resp + got, 1, 0);
+        int r = TAI_CONTINUE(int, g_ref_recv, s, resp + got, 1, 0);
         if (r <= 0) return -1;
-        got += r;
+        got++;
         resp[got] = '\0';
         if (got >= 4 && resp[got - 4] == '\r' && resp[got - 3] == '\n' && resp[got - 2] == '\r' && resp[got - 1] == '\n') break;
     }
-    if (got < 12) return -1;
-    if (resp[9] == '2' && resp[10] == '0' && resp[11] == '0') return 0;
+    if (got < 12 || resp[9] != '2' || resp[10] != '0' || resp[11] != '0') return -1;
+    return 0;
+}
+
+static void log_tunnel(const char *proto, uint32_t dst_ip_be, uint16_t dst_port_be) {
+    g_tunnel_cnt++;
+    if ((g_tunnel_cnt & 7u) != 1u) return;
+    uint16_t port = (uint16_t)(((dst_port_be & 0xFFu) << 8) | ((dst_port_be >> 8) & 0xFFu));
+    char msg[128];
+    int n = sceClibSnprintf(msg, sizeof(msg), "%s -> %u.%u.%u.%u:%u (#%u)\n",
+        proto,
+        dst_ip_be & 0xFFu, (dst_ip_be >> 8) & 0xFFu, (dst_ip_be >> 16) & 0xFFu, (dst_ip_be >> 24) & 0xFFu,
+        port, g_tunnel_cnt);
+    SceUID fd = sceIoOpen(VPN_LOG_PATH, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777);
+    if (fd >= 0) { sceIoWrite(fd, msg, (SceSize)n); sceIoClose(fd); }
+}
+
+static void wg_make_rand32(uint8_t out[32]) {
+    uint64_t t = sceKernelGetProcessTimeWide();
+    uint32_t seed = (uint32_t)(t ^ (t >> 32) ^ (uint32_t)(uintptr_t)&t ^ (g_tunnel_cnt * 2654435761u));
+    for (int i = 0; i < 32; i++) {
+        seed = seed * 1664525u + 1013904223u;
+        out[i] = (uint8_t)((seed >> 24) ^ (uint8_t)(t >> (i & 31)));
+    }
+}
+
+static uint64_t wg_get_unix_sec(void) {
+    SceDateTime dt;
+    zmem(&dt, sizeof(dt));
+    if (sceRtcGetCurrentClockUtc(&dt) >= 0) {
+        uint32_t y = dt.year, m = dt.month, d = dt.day;
+        if (m <= 2) { y--; m += 12; }
+        uint32_t days = 365u * y + y / 4u - y / 100u + y / 400u + (153u * m - 457u) / 5u + d - 306u;
+        uint32_t epoch_days = (days > 719468u) ? (days - 719468u) : 0u;
+        return (uint64_t)epoch_days * 86400ULL + (uint64_t)dt.hour * 3600ULL + (uint64_t)dt.minute * 60ULL + (uint64_t)dt.second;
+    }
+    return 1760000000ULL + (uint64_t)((uint32_t)(sceKernelGetProcessTimeWide() >> 20));
+}
+
+static int wg_send_udp(const uint8_t *buf, size_t len) {
+    if (g_wg_udp < 0) return -1;
+    SceNetSockaddrIn ep;
+    zmem(&ep, sizeof(ep));
+    ep.sin_len = sizeof(ep);
+    ep.sin_family = SCE_NET_AF_INET;
+    ep.sin_port = (uint16_t)(((g_wg_ep_port & 0xFFu) << 8) | ((g_wg_ep_port >> 8) & 0xFFu));
+    ep.sin_addr.s_addr = g_wg_ep_ip;
+    return sceNetSendto(g_wg_udp, buf, (unsigned int)len, 0, (const SceNetSockaddr *)&ep, sizeof(ep));
+}
+
+static int wg_ensure_session(void) {
+    uint64_t now = sceKernelGetProcessTimeWide();
+    if (g_wg.established && g_wg_udp >= 0 && g_wg_ep_ip == g_cfg.proxy_ip_be &&
+        g_wg_ep_port == g_cfg.proxy_port && (now - g_wg_hs_us) < 110000000ULL) {
+        return 0;
+    }
+    uint8_t priv[32], pub[32], psk[32];
+    if (wg_b64_decode(g_cfg.wg_priv_b64, priv, 32) != 32) return -1;
+    if (wg_b64_decode(g_cfg.wg_pub_b64, pub, 32) != 32) return -1;
+    int has_psk = (g_cfg.wg_psk_b64[0] && wg_b64_decode(g_cfg.wg_psk_b64, psk, 32) == 32);
+
+    if (g_wg_udp >= 0) { TAI_CONTINUE(int, g_ref_close, g_wg_udp); g_wg_udp = -1; }
+    g_wg_udp = TAI_CONTINUE(int, g_ref_socket, "wg_udp", SCE_NET_AF_INET, SCE_NET_SOCK_DGRAM, 0);
+    if (g_wg_udp < 0) return -1;
+    int tmo = 1200000;
+    sceNetSetsockopt(g_wg_udp, SCE_NET_SOL_SOCKET, SCE_NET_SO_RCVTIMEO, &tmo, sizeof(tmo));
+    sceNetSetsockopt(g_wg_udp, SCE_NET_SOL_SOCKET, SCE_NET_SO_SNDTIMEO, &tmo, sizeof(tmo));
+
+    g_wg_ep_ip = g_cfg.proxy_ip_be;
+    g_wg_ep_port = g_cfg.proxy_port;
+    wg_session_init(&g_wg, priv, pub, has_psk ? psk : NULL);
+
+    uint8_t rand32[32], init148[148], resp[256];
+    for (int attempt = 0; attempt < 3; attempt++) {
+        wg_make_rand32(rand32);
+        uint32_t lidx = ((uint32_t)rand32[0] << 24) | ((uint32_t)rand32[1] << 16) | ((uint32_t)rand32[2] << 8) | rand32[3];
+        wg_build_initiation(&g_wg, init148, rand32, lidx, wg_get_unix_sec(), ((uint32_t)sceKernelGetProcessTimeWide() & 0xFFFFFu) * 900u);
+        if (wg_send_udp(init148, 148) != 148) continue;
+        SceNetSockaddrIn from;
+        unsigned int flen = sizeof(from);
+        int r = sceNetRecvfrom(g_wg_udp, resp, sizeof(resp), 0, (SceNetSockaddr *)&from, &flen);
+        if (r == 92 && wg_consume_response(&g_wg, resp) == 0) {
+            g_wg_hs_us = sceKernelGetProcessTimeWide();
+            return 0;
+        }
+    }
     return -1;
 }
 
-static void log_tunnel(uint32_t dst_ip_be, uint16_t dst_port_be) {
-    g_tunnel_cnt++;
-    SceUID fd = sceIoOpen(VPN_LOG_PATH, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777);
-    if (fd < 0) return;
-    uint16_t port = (uint16_t)(((dst_port_be & 0xFFu) << 8) | ((dst_port_be >> 8) & 0xFFu));
-    char line[128];
-    int n = sceClibSnprintf(line, sizeof(line), "count=%u last=%u.%u.%u.%u:%u via=%s:%u\n",
-        g_tunnel_cnt,
-        dst_ip_be & 255u, (dst_ip_be >> 8) & 255u, (dst_ip_be >> 16) & 255u, (dst_ip_be >> 24) & 255u,
-        port, g_cfg.proxy_ip_str, g_cfg.proxy_port);
-    sceIoWrite(fd, line, (SceSize)n);
-    sceIoClose(fd);
+static WgTcpConn *wg_find_conn(int app_sock) {
+    for (int i = 0; i < MAX_WG_CONNS; i++) {
+        if (g_wg_conns[i].in_use && g_wg_conns[i].app_sock == app_sock) return &g_wg_conns[i];
+    }
+    return NULL;
+}
+
+static WgTcpConn *wg_alloc_conn(int app_sock, uint32_t dst_ip_be, uint16_t dst_port) {
+    for (int i = 0; i < MAX_WG_CONNS; i++) {
+        if (!g_wg_conns[i].in_use) {
+            zmem(&g_wg_conns[i], sizeof(WgTcpConn));
+            g_wg_conns[i].in_use = 1;
+            g_wg_conns[i].app_sock = app_sock;
+            g_wg_conns[i].dst_ip_be = dst_ip_be;
+            g_wg_conns[i].dst_port = dst_port;
+            g_wg_conns[i].src_port = g_wg_next_port++;
+            if (g_wg_next_port > 60000) g_wg_next_port = 41000;
+            g_wg_conns[i].seq = (uint32_t)(sceKernelGetProcessTimeWide() ^ 0x5A3C19F1u);
+            return &g_wg_conns[i];
+        }
+    }
+    return NULL;
+}
+
+static int wg_send_tcp(WgTcpConn *c, uint8_t flags, const uint8_t *data, size_t len) {
+    uint8_t ip_pkt[1440], wg_pkt[1520];
+    size_t ip_len = wg_build_ipv4_tcp(ip_pkt, g_cfg.wg_addr_be, c->dst_ip_be,
+        c->src_port, c->dst_port, c->seq, c->ack, flags, 32768, data, len, ++c->ip_id);
+    int wlen = wg_encrypt_transport(&g_wg, wg_pkt, sizeof(wg_pkt), ip_pkt, ip_len);
+    if (wlen < 0) return -1;
+    if (wg_send_udp(wg_pkt, (size_t)wlen) != wlen) return -1;
+    return 0;
+}
+
+static void wg_rx_push(WgTcpConn *c, const uint8_t *data, size_t len) {
+    for (size_t i = 0; i < len; i++) {
+        size_t nxt = (c->rx_head + 1) % WG_RX_BUF_SZ;
+        if (nxt == c->rx_tail) break;
+        c->rx_buf[c->rx_head] = data[i];
+        c->rx_head = nxt;
+    }
+}
+
+static size_t wg_rx_pop(WgTcpConn *c, uint8_t *out, size_t max_len) {
+    size_t n = 0;
+    while (n < max_len && c->rx_tail != c->rx_head) {
+        out[n++] = c->rx_buf[c->rx_tail];
+        c->rx_tail = (c->rx_tail + 1) % WG_RX_BUF_SZ;
+    }
+    return n;
+}
+
+static int wg_pump_one(WgTcpConn *want_conn, int *got_synack, int *got_ack) {
+    uint8_t raw[1600], ip[1560];
+    SceNetSockaddrIn from;
+    unsigned int flen = sizeof(from);
+    int r = sceNetRecvfrom(g_wg_udp, raw, sizeof(raw), 0, (SceNetSockaddr *)&from, &flen);
+    if (r <= 0) return -1;
+    int ip_len = wg_decrypt_transport(&g_wg, ip, sizeof(ip), raw, (size_t)r);
+    if (ip_len < 40 || (ip[0] >> 4) != 4 || ip[9] != 6) return 0;
+    int ihl = (ip[0] & 0x0F) * 4;
+    if (ihl < 20 || ip_len < ihl + 20) return 0;
+    int tot = ((int)ip[2] << 8) | ip[3];
+    if (tot < ihl + 20 || tot > ip_len) tot = ip_len;
+    const uint8_t *tcp = ip + ihl;
+    int doff = ((tcp[12] >> 4) & 0x0F) * 4;
+    if (doff < 20 || ihl + doff > tot) return 0;
+    uint16_t sp = (uint16_t)(((uint16_t)tcp[0] << 8) | tcp[1]);
+    uint16_t dp = (uint16_t)(((uint16_t)tcp[2] << 8) | tcp[3]);
+    uint32_t seq = ((uint32_t)tcp[4] << 24) | ((uint32_t)tcp[5] << 16) | ((uint32_t)tcp[6] << 8) | tcp[7];
+    uint8_t flags = tcp[13];
+    const uint8_t *pl = tcp + doff;
+    size_t pl_len = (size_t)(tot - ihl - doff);
+
+    for (int i = 0; i < MAX_WG_CONNS; i++) {
+        WgTcpConn *c = &g_wg_conns[i];
+        if (!c->in_use || c->src_port != dp || c->dst_port != sp) continue;
+        if ((flags & (TCP_SYN | TCP_ACK)) == (TCP_SYN | TCP_ACK)) {
+            c->ack = seq + 1;
+            if (want_conn == c && got_synack) *got_synack = 1;
+            wg_send_tcp(c, TCP_ACK, NULL, 0);
+        } else {
+            if (flags & TCP_RST) c->closed = 1;
+            if (pl_len > 0 && seq == c->ack) {
+                wg_rx_push(c, pl, pl_len);
+                c->ack += (uint32_t)pl_len;
+                wg_send_tcp(c, TCP_ACK, NULL, 0);
+            } else if (pl_len > 0) {
+                wg_send_tcp(c, TCP_ACK, NULL, 0);
+            }
+            if (flags & TCP_FIN) {
+                c->ack += 1;
+                c->closed = 1;
+                wg_send_tcp(c, TCP_ACK, NULL, 0);
+            }
+            if ((flags & TCP_ACK) && want_conn == c && got_ack) *got_ack = 1;
+        }
+        return 1;
+    }
+    return 0;
+}
+
+static int wg_tcp_connect(int app_sock, uint32_t dst_ip_be, uint16_t dst_port_be) {
+    if (wg_ensure_session() < 0) return -1;
+    uint16_t dp = (uint16_t)(((dst_port_be & 0xFFu) << 8) | ((dst_port_be >> 8) & 0xFFu));
+    WgTcpConn *c = wg_alloc_conn(app_sock, dst_ip_be, dp);
+    if (!c) return -1;
+    int synack = 0;
+    for (int tries = 0; tries < 3 && !synack; tries++) {
+        if (wg_send_tcp(c, TCP_SYN, NULL, 0) < 0) { c->in_use = 0; return -1; }
+        c->seq += 1;
+        for (int p = 0; p < 6 && !synack; p++) {
+            if (wg_pump_one(c, &synack, NULL) < 0) break;
+        }
+        if (!synack) c->seq -= 1;
+    }
+    if (!synack) { c->in_use = 0; return -1; }
+    log_tunnel("WG", dst_ip_be, dst_port_be);
+    return 0;
 }
 
 static void track_tcp_add(int s) {
-    if (s < 0) return;
     for (int i = 0; i < MAX_TRACKED_SOCKS; i++) {
         if (g_tcp_socks[i] == s) return;
-    }
-    for (int i = 0; i < MAX_TRACKED_SOCKS; i++) {
         if (g_tcp_socks[i] < 0) { g_tcp_socks[i] = s; return; }
     }
 }
 
 static int track_tcp_has(int s) {
     if (s < 0) return 0;
-    for (int i = 0; i < MAX_TRACKED_SOCKS; i++) {
-        if (g_tcp_socks[i] == s) return 1;
-    }
+    for (int i = 0; i < MAX_TRACKED_SOCKS; i++) if (g_tcp_socks[i] == s) return 1;
     return 0;
 }
 
 static void track_tcp_del(int s) {
     if (s < 0) return;
-    for (int i = 0; i < MAX_TRACKED_SOCKS; i++) {
-        if (g_tcp_socks[i] == s) g_tcp_socks[i] = -1;
-    }
+    for (int i = 0; i < MAX_TRACKED_SOCKS; i++) if (g_tcp_socks[i] == s) g_tcp_socks[i] = -1;
 }
 
 static int hook_sceNetSocket(const char *name, int domain, int type, int protocol) {
     int s = TAI_CONTINUE(int, g_ref_socket, name, domain, type, protocol);
-    if (s >= 0 && domain == SCE_NET_AF_INET && type == SCE_NET_SOCK_STREAM) {
-        track_tcp_add(s);
-    }
+    if (s >= 0 && domain == SCE_NET_AF_INET && type == SCE_NET_SOCK_STREAM) track_tcp_add(s);
     return s;
 }
 
+static int hook_sceNetSend(int s, const void *msg, unsigned int len, int flags) {
+    WgTcpConn *c = wg_find_conn(s);
+    if (!c) return TAI_CONTINUE(int, g_ref_send, s, msg, len, flags);
+    if (c->closed) return -1;
+    const uint8_t *p = (const uint8_t *)msg;
+    size_t sent = 0;
+    while (sent < len) {
+        size_t chunk = (len - sent > 1200) ? 1200 : (len - sent);
+        if (wg_send_tcp(c, TCP_PSH | TCP_ACK, p + sent, chunk) < 0) return -1;
+        c->seq += (uint32_t)chunk;
+        sent += chunk;
+    }
+    return (int)sent;
+}
+
+static int hook_sceNetRecv(int s, void *buf, unsigned int len, int flags) {
+    WgTcpConn *c = wg_find_conn(s);
+    if (!c) return TAI_CONTINUE(int, g_ref_recv, s, buf, len, flags);
+    size_t got = wg_rx_pop(c, (uint8_t *)buf, len);
+    if (got > 0) return (int)got;
+    if (c->closed) return 0;
+    for (int tries = 0; tries < 8; tries++) {
+        int r = wg_pump_one(c, NULL, NULL);
+        got = wg_rx_pop(c, (uint8_t *)buf, len);
+        if (got > 0) return (int)got;
+        if (c->closed) return 0;
+        if (r < 0) break;
+    }
+    return -1;
+}
+
 static int hook_sceNetSocketClose(int s) {
+    WgTcpConn *c = wg_find_conn(s);
+    if (c) {
+        if (!c->closed) wg_send_tcp(c, TCP_FIN | TCP_ACK, NULL, 0);
+        c->in_use = 0;
+    }
     track_tcp_del(s);
     return TAI_CONTINUE(int, g_ref_close, s);
 }
 
 static int hook_sceNetConnect(int s, const SceNetSockaddr *addr, unsigned int addrlen) {
     cfg_reload();
-    if (!g_cfg.enabled || g_cfg.mode > 1 || g_cfg.proxy_ip_be == 0 || g_cfg.proxy_port == 0 || !addr || addrlen < sizeof(SceNetSockaddrIn)) {
+    if (!g_cfg.enabled || g_cfg.proxy_ip_be == 0 || g_cfg.proxy_port == 0 || !addr || addrlen < sizeof(SceNetSockaddrIn)) {
         return TAI_CONTINUE(int, g_ref_connect, s, addr, addrlen);
     }
-    if (!track_tcp_has(s)) {
-        return TAI_CONTINUE(int, g_ref_connect, s, addr, addrlen);
-    }
+    if (!track_tcp_has(s)) return TAI_CONTINUE(int, g_ref_connect, s, addr, addrlen);
 
     const SceNetSockaddrIn *dst = (const SceNetSockaddrIn *)addr;
     if (dst->sin_family != SCE_NET_AF_INET || is_bypass_ip(dst->sin_addr.s_addr)) {
         return TAI_CONTINUE(int, g_ref_connect, s, addr, addrlen);
+    }
+
+    if (g_cfg.mode == 2) {
+        return wg_tcp_connect(s, dst->sin_addr.s_addr, dst->sin_port);
     }
 
     SceNetSockaddrIn proxy_addr;
@@ -369,21 +615,21 @@ static int hook_sceNetConnect(int s, const SceNetSockaddr *addr, unsigned int ad
         : http_connect_handshake(s, dst->sin_addr.s_addr, dst->sin_port);
     if (hr < 0) return -1;
 
-    log_tunnel(dst->sin_addr.s_addr, dst->sin_port);
+    log_tunnel(g_cfg.mode == 0 ? "SOCKS5" : "HTTP", dst->sin_addr.s_addr, dst->sin_port);
     return 0;
 }
 
-void _start() __attribute__((weak, alias("module_start")));
+int _start(SceSize args, const void *argp) __attribute__((weak, alias("module_start")));
 
 int module_start(SceSize args, const void *argp) {
     (void)args; (void)argp;
     for (int i = 0; i < MAX_TRACKED_SOCKS; i++) g_tcp_socks[i] = -1;
+    zmem(g_wg_conns, sizeof(g_wg_conns));
 
     char titleid[16];
     zmem(titleid, sizeof(titleid));
     if (sceAppMgrAppParamGetString(0, 12, titleid, sizeof(titleid)) >= 0) {
         if (seq(titleid, "VITASHELL") || seq(titleid, "VVPN00001") ||
-            seq(titleid, "VTSL00001") || seq(titleid, "VPVN00001") ||
             seq(titleid, "NPXS10000") || seq(titleid, "NPXS10015")) {
             return SCE_KERNEL_START_SUCCESS;
         }
@@ -391,13 +637,18 @@ int module_start(SceSize args, const void *argp) {
 
     g_hook_socket  = taiHookFunctionImport(&g_ref_socket,  TAI_MAIN_MODULE, SCENET_LIB_NID, SCENET_SOCKET_NID,  hook_sceNetSocket);
     g_hook_connect = taiHookFunctionImport(&g_ref_connect, TAI_MAIN_MODULE, SCENET_LIB_NID, SCENET_CONNECT_NID, hook_sceNetConnect);
+    g_hook_send    = taiHookFunctionImport(&g_ref_send,    TAI_MAIN_MODULE, SCENET_LIB_NID, SCENET_SEND_NID,    hook_sceNetSend);
+    g_hook_recv    = taiHookFunctionImport(&g_ref_recv,    TAI_MAIN_MODULE, SCENET_LIB_NID, SCENET_RECV_NID,    hook_sceNetRecv);
     g_hook_close   = taiHookFunctionImport(&g_ref_close,   TAI_MAIN_MODULE, SCENET_LIB_NID, SCENET_CLOSE_NID,   hook_sceNetSocketClose);
     return SCE_KERNEL_START_SUCCESS;
 }
 
 int module_stop(SceSize args, const void *argp) {
     (void)args; (void)argp;
+    if (g_wg_udp >= 0) { sceNetSocketClose(g_wg_udp); g_wg_udp = -1; }
     if (g_hook_connect >= 0) taiHookRelease(g_hook_connect, g_ref_connect);
+    if (g_hook_send    >= 0) taiHookRelease(g_hook_send,    g_ref_send);
+    if (g_hook_recv    >= 0) taiHookRelease(g_hook_recv,    g_ref_recv);
     if (g_hook_socket  >= 0) taiHookRelease(g_hook_socket,  g_ref_socket);
     if (g_hook_close   >= 0) taiHookRelease(g_hook_close,   g_ref_close);
     return SCE_KERNEL_STOP_SUCCESS;

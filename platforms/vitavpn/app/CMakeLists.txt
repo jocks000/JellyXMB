@@ -24,10 +24,12 @@ set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -O2 -fno-tree-vectorize -Wall -Wextra -Wno-u
 add_executable(${PROJECT_NAME}
   main_vpn.c
   "${ROOT_DIR}/third_party/qrcodegen/qrcodegen.c"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../plugin/wg_core.c"
 )
 
 target_include_directories(${PROJECT_NAME} PRIVATE
   "${ROOT_DIR}/third_party/qrcodegen"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../plugin"
 )
 
 target_link_libraries(${PROJECT_NAME}
@@ -48,6 +50,7 @@ target_link_libraries(${PROJECT_NAME}
   SceCommonDialog_stub
   SceAppUtil_stub
   ScePower_stub
+  SceRtc_stub
   ScePgf_stub_weak
   ScePvf_stub_weak
 )
