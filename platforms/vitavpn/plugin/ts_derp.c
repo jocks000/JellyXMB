@@ -458,6 +458,9 @@ int ts_derp_connect(TsDerpConn *d, ts_read_fn rd, ts_write_fn wr, void *io_ctx,
         flen -= (uint32_t)ch;
     }
 
+    uint8_t pref[6] = { 0x07, 0x00, 0x00, 0x00, 0x01, 0x01 };
+    if (ts_tls13_write(&d->tls, pref, 6) < 0) return -12;
+
     d->ready = 1;
     return 0;
 }

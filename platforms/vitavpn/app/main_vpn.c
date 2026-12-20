@@ -769,11 +769,17 @@ static int ts_auth_thread(SceSize args, void *argp) {
         else snprintf(ep_json, sizeof(ep_json), "[\"%s:41641\"]", g_vita_ip);
 
         snprintf(jreq, sizeof(jreq),
-            "{\"Version\":109,\"NodeKey\":\"nodekey:%s\",\"Stream\":false,\"OmitPeers\":false,\"Compress\":\"\",\"Endpoints\":%s,\"Hostinfo\":{\"Hostname\":\"psvita\",\"OS\":\"psvita\",\"OSVersion\":\"3.65\"}}",
+            "{\"Version\":109,\"NodeKey\":\"nodekey:%s\",\"Stream\":false,\"OmitPeers\":false,\"Compress\":\"\",\"ReadOnly\":false,\"Endpoints\":%s,\"Hostinfo\":{\"Hostname\":\"psvita\",\"OS\":\"psvita\",\"OSVersion\":\"3.65\",\"NetInfo\":{\"PreferredDERP\":18}}}",
             node_hex, ep_json);
 
         rl = ts_h2_post_json(nc, "unused", "/machine/map", jreq, resp_buf, 131072, &hst);
         int pcnt = (rl > 0 && hst == 200) ? parse_and_save_map_response(resp_buf, rl, mach_priv, node_priv) : -1;
+        if (pcnt > 0 && g_ts_peers[0].derp > 0 && g_ts_peers[0].derp != 18) {
+            snprintf(jreq, sizeof(jreq),
+                "{\"Version\":109,\"NodeKey\":\"nodekey:%s\",\"Stream\":false,\"OmitPeers\":true,\"Compress\":\"\",\"ReadOnly\":false,\"Endpoints\":%s,\"Hostinfo\":{\"Hostname\":\"psvita\",\"OS\":\"psvita\",\"OSVersion\":\"3.65\",\"NetInfo\":{\"PreferredDERP\":%d}}}",
+                node_hex, ep_json, g_ts_peers[0].derp);
+            ts_h2_post_json(nc, "unused", "/machine/map", jreq, resp_buf, 16384, &hst);
+        }
         if (pcnt >= 0) {
             g_ts_state = 3;
             g_err = false;
@@ -876,6 +882,7 @@ static void test_ts_peer_handshake(void) {
 
     const char *dip = pr->derp_ip[0] ? pr->derp_ip : "176.58.90.147";
     const char *dhost = pr->derp_host[0] ? pr->derp_host : "derp18b.tailscale.com";
+    int step_tcp = -99, step_derp = -99, step_rx = -99;
     int ds = sceNetSocket("ts_dt", SCE_NET_AF_INET, SCE_NET_SOCK_STREAM, 0);
     if (ds >= 0) {
         int dtmo = 4000000;
@@ -886,41 +893,44 @@ static void test_ts_peer_handshake(void) {
         dsa.sin_len = sizeof(dsa);
         dsa.sin_family = SCE_NET_AF_INET;
         dsa.sin_port = sceNetHtons(443);
-        if (sceNetInetPton(SCE_NET_AF_INET, dip, &dsa.sin_addr) == 1 &&
-            sceNetConnect(ds, (const SceNetSockaddr *)&dsa, sizeof(dsa)) == 0) {
-            TsDerpConn *dc = (TsDerpConn *)calloc(1, sizeof(TsDerpConn));
-            if (dc) {
-                uint8_t r88[96];
-                make_rand32(r88, 0x112233u); make_rand32(r88 + 32, 0x445566u); make_rand32(r88 + 64, 0x778899u);
-                if (ts_derp_connect(dc, app_derp_rd, app_derp_wr, &ds, dhost, node_priv, r88) == 0) {
-                    wg_session_init(&wg, node_priv, peer_pub, NULL);
-                    make_rand32(r32, 0xCCDD0011u);
-                    lidx = ((uint32_t)r32[0] << 24) | ((uint32_t)r32[1] << 16) | ((uint32_t)r32[2] << 8) | r32[3];
-                    wg_build_initiation(&wg, init148, r32, lidx, get_unix_sec(), ((uint32_t)sceKernelGetProcessTimeWide() & 0xFFFFFu) * 900u);
-                    if (ts_derp_send_packet(dc, peer_pub, init148, 148) == 0) {
-                        uint8_t spub[32];
-                        for (int k = 0; k < 6; k++) {
-                            int dr = ts_derp_recv_packet(dc, spub, resp, sizeof(resp));
-                            if (dr == 92 && wg_consume_response(&wg, resp) == 0) {
-                                uint64_t ms = (sceKernelGetProcessTimeWide() - t0) / 1000ULL;
-                                free(dc); sceNetSocketClose(ds);
-                                g_err = false;
-                                snprintf(g_status, sizeof(g_status), "WIREGUARD OVER DERP OK (%s) -> %s (%s) en %llu ms !", dhost, pr->name, pr->ts_ip, (unsigned long long)ms);
-                                return;
+        if (sceNetInetPton(SCE_NET_AF_INET, dip, &dsa.sin_addr) == 1) {
+            step_tcp = sceNetConnect(ds, (const SceNetSockaddr *)&dsa, sizeof(dsa));
+            if (step_tcp == 0) {
+                TsDerpConn *dc = (TsDerpConn *)calloc(1, sizeof(TsDerpConn));
+                if (dc) {
+                    uint8_t r88[96];
+                    make_rand32(r88, 0x112233u); make_rand32(r88 + 32, 0x445566u); make_rand32(r88 + 64, 0x778899u);
+                    step_derp = ts_derp_connect(dc, app_derp_rd, app_derp_wr, &ds, dhost, node_priv, r88);
+                    if (step_derp == 0) {
+                        wg_session_init(&wg, node_priv, peer_pub, NULL);
+                        make_rand32(r32, 0xCCDD0011u);
+                        lidx = ((uint32_t)r32[0] << 24) | ((uint32_t)r32[1] << 16) | ((uint32_t)r32[2] << 8) | r32[3];
+                        wg_build_initiation(&wg, init148, r32, lidx, get_unix_sec(), ((uint32_t)sceKernelGetProcessTimeWide() & 0xFFFFFu) * 900u);
+                        if (ts_derp_send_packet(dc, peer_pub, init148, 148) == 0) {
+                            uint8_t spub[32];
+                            for (int k = 0; k < 6; k++) {
+                                step_rx = ts_derp_recv_packet(dc, spub, resp, sizeof(resp));
+                                if (step_rx == 92 && wg_consume_response(&wg, resp) == 0) {
+                                    uint64_t ms = (sceKernelGetProcessTimeWide() - t0) / 1000ULL;
+                                    free(dc); sceNetSocketClose(ds);
+                                    g_err = false;
+                                    snprintf(g_status, sizeof(g_status), "WIREGUARD OVER DERP OK (%s) -> %s (%s) en %llu ms !", dhost, pr->name, pr->ts_ip, (unsigned long long)ms);
+                                    return;
+                                }
+                                if (step_rx < 0) break;
                             }
-                            if (dr < 0) break;
                         }
                     }
+                    free(dc);
                 }
-                free(dc);
             }
         }
         sceNetSocketClose(ds);
     }
 
     g_err = true;
-    char det[72];
-    snprintf(det, sizeof(det), "%s / %s", pr->name, dhost);
+    char det[96];
+    snprintf(det, sizeof(det), "%s tcp=%d derp=%d rx=%d", dip, step_tcp, step_derp, step_rx);
     vvpn_err_format(VF_ERR_VPN_TS_PEER_UDP, det, g_status, sizeof(g_status));
 }
 
