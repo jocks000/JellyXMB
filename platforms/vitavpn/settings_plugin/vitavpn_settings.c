@@ -9,14 +9,26 @@
 
 #define VPN_DIR      "ux0:data/VitaVPN"
 #define VPN_CFG_PATH "ux0:data/VitaVPN/config.ini"
+#define TS_DIR       "ux0:data/VitaScale"
+#define TS_CFG_PATH  "ux0:data/VitaScale/config.ini"
+#define PV_DIR       "ux0:data/VitaProton"
+#define PV_CFG_PATH  "ux0:data/VitaProton/config.ini"
 
 typedef struct {
     int  enabled;
+    int  provider;
     int  mode;
     int  bypass_lan;
     int  scope_vfin_only;
     char server_ip[48];
     char server_port[12];
+    char ts_ip[48];
+    char ts_port[12];
+    char pv_ip[48];
+    char pv_port[12];
+    int  pv_mode;
+    char custom_ip[48];
+    char custom_port[12];
     char username[64];
     char password[64];
     char wg_pubkey[64];
@@ -47,17 +59,29 @@ static char g_xml_buf[16384];
 
 static const char g_vpn_xml_snippet[] =
     "\n    <setting_list id=\"id_vitavpn_menu\" title=\"VPN (VitaVPN)\" icon=\"tex_spanner\">\n"
-    "      <toggle_switch id=\"id_vitavpn_en\" key=\"/CONFIG/VITAVPN/enabled\" title=\"Enable VPN Tunnel\" description=\"Route PS Vita traffic through VitaVPN\" icon=\"tex_spanner\"/>\n"
-    "      <list id=\"id_vitavpn_mode\" key=\"/CONFIG/VITAVPN/mode\" title=\"VPN Protocol\" icon=\"tex_spanner\">\n"
-    "        <list_item id=\"id_vitavpn_m0\" title=\"SOCKS5 (Tailscale / VPN)\" value=\"0\"/>\n"
-    "        <list_item id=\"id_vitavpn_m1\" title=\"HTTP CONNECT (Proton / Proxy)\" value=\"1\"/>\n"
-    "        <list_item id=\"id_vitavpn_m2\" title=\"WireGuard (.conf Profile)\" value=\"2\"/>\n"
+    "      <toggle_switch id=\"id_vitavpn_en\" key=\"/CONFIG/VITAVPN/enabled\" title=\"Enable VPN\" description=\"Activate selected VPN service on PS Vita\" icon=\"tex_spanner\"/>\n"
+    "      <list id=\"id_vitavpn_prov\" key=\"/CONFIG/VITAVPN/provider\" title=\"Active VPN Service\" icon=\"tex_spanner\">\n"
+    "        <list_item id=\"id_vitavpn_p0\" title=\"Tailscale (VitaScale)\" value=\"0\"/>\n"
+    "        <list_item id=\"id_vitavpn_p1\" title=\"ProtonVPN (VitaProton)\" value=\"1\"/>\n"
+    "        <list_item id=\"id_vitavpn_p2\" title=\"Custom SOCKS5 VPN\" value=\"2\"/>\n"
+    "        <list_item id=\"id_vitavpn_p3\" title=\"Custom HTTP Proxy\" value=\"3\"/>\n"
+    "        <list_item id=\"id_vitavpn_p4\" title=\"WireGuard (.conf Profile)\" value=\"4\"/>\n"
     "      </list>\n"
-    "      <text_field id=\"id_vitavpn_ip\" key=\"/CONFIG/VITAVPN/server_ip\" title=\"VPN Gateway IP\" icon=\"tex_spanner\" max_length=\"45\"/>\n"
-    "      <text_field id=\"id_vitavpn_port\" key=\"/CONFIG/VITAVPN/server_port\" title=\"VPN Gateway Port\" icon=\"tex_spanner\" keyboard_type=\"extended_numeral\" max_length=\"5\"/>\n"
-    "      <toggle_switch id=\"id_vitavpn_lan\" key=\"/CONFIG/VITAVPN/bypass_lan\" title=\"Bypass Local LAN\" description=\"Keep local Wi-Fi direct; tunnel Tailscale &amp; Internet\" icon=\"tex_spanner\"/>\n"
-    "      <text_field id=\"id_vitavpn_user\" key=\"/CONFIG/VITAVPN/username\" title=\"Username (optional)\" icon=\"tex_spanner\" max_length=\"60\"/>\n"
-    "      <text_field id=\"id_vitavpn_pass\" key=\"/CONFIG/VITAVPN/password\" title=\"Password (optional)\" icon=\"tex_spanner\" max_length=\"60\"/>\n"
+    "      <text_field id=\"id_vitavpn_ip\" key=\"/CONFIG/VITAVPN/server_ip\" title=\"Active Gateway IP\" icon=\"tex_spanner\" max_length=\"45\"/>\n"
+    "      <text_field id=\"id_vitavpn_port\" key=\"/CONFIG/VITAVPN/server_port\" title=\"Active Gateway Port\" icon=\"tex_spanner\" keyboard_type=\"extended_numeral\" max_length=\"5\"/>\n"
+    "      <setting_list id=\"id_vitavpn_adv\" title=\"Advanced Options\" icon=\"tex_spanner\">\n"
+    "        <toggle_switch id=\"id_vitavpn_lan\" key=\"/CONFIG/VITAVPN/bypass_lan\" title=\"Bypass Local LAN\" description=\"Keep local Wi-Fi direct; tunnel Tailscale &amp; Internet\" icon=\"tex_spanner\"/>\n"
+    "        <text_field id=\"id_vitavpn_ts_ip\" key=\"/CONFIG/VITAVPN/ts_ip\" title=\"Tailscale Bridge IP\" icon=\"tex_spanner\" max_length=\"45\"/>\n"
+    "        <text_field id=\"id_vitavpn_ts_port\" key=\"/CONFIG/VITAVPN/ts_port\" title=\"Tailscale Bridge Port\" icon=\"tex_spanner\" keyboard_type=\"extended_numeral\" max_length=\"5\"/>\n"
+    "        <text_field id=\"id_vitavpn_pv_ip\" key=\"/CONFIG/VITAVPN/pv_ip\" title=\"ProtonVPN Gateway IP\" icon=\"tex_spanner\" max_length=\"45\"/>\n"
+    "        <text_field id=\"id_vitavpn_pv_port\" key=\"/CONFIG/VITAVPN/pv_port\" title=\"ProtonVPN Gateway Port\" icon=\"tex_spanner\" keyboard_type=\"extended_numeral\" max_length=\"5\"/>\n"
+    "        <list id=\"id_vitavpn_pv_mode\" key=\"/CONFIG/VITAVPN/pv_mode\" title=\"ProtonVPN Protocol\" icon=\"tex_spanner\">\n"
+    "          <list_item id=\"id_vitavpn_pm0\" title=\"SOCKS5\" value=\"0\"/>\n"
+    "          <list_item id=\"id_vitavpn_pm1\" title=\"HTTP CONNECT (Gluetun)\" value=\"1\"/>\n"
+    "        </list>\n"
+    "        <text_field id=\"id_vitavpn_user\" key=\"/CONFIG/VITAVPN/username\" title=\"Proxy Username\" icon=\"tex_spanner\" max_length=\"60\"/>\n"
+    "        <text_field id=\"id_vitavpn_pass\" key=\"/CONFIG/VITAVPN/password\" title=\"Proxy Password\" icon=\"tex_spanner\" max_length=\"60\"/>\n"
+    "      </setting_list>\n"
     "    </setting_list>\n";
 
 static size_t slen(const char *s) {
@@ -101,18 +125,54 @@ static const char *find_mem(const char *hay, int hay_len, const char *needle) {
 static void cfg_defaults(void) {
     sceClibMemset(&g_cfg, 0, sizeof(g_cfg));
     g_cfg.enabled = 0;
+    g_cfg.provider = 0;
     g_cfg.mode = 0;
     g_cfg.bypass_lan = 1;
+    scpy(g_cfg.ts_ip, sizeof(g_cfg.ts_ip), "192.168.1.100");
+    scpy(g_cfg.ts_port, sizeof(g_cfg.ts_port), "1055");
+    scpy(g_cfg.pv_ip, sizeof(g_cfg.pv_ip), "192.168.1.100");
+    scpy(g_cfg.pv_port, sizeof(g_cfg.pv_port), "8888");
+    g_cfg.pv_mode = 1;
+    scpy(g_cfg.custom_ip, sizeof(g_cfg.custom_ip), "192.168.1.100");
+    scpy(g_cfg.custom_port, sizeof(g_cfg.custom_port), "1080");
     scpy(g_cfg.server_ip, sizeof(g_cfg.server_ip), "192.168.1.100");
-    scpy(g_cfg.server_port, sizeof(g_cfg.server_port), "1080");
-    scpy(g_cfg.profile_name, sizeof(g_cfg.profile_name), "(settings)");
+    scpy(g_cfg.server_port, sizeof(g_cfg.server_port), "1055");
+    scpy(g_cfg.profile_name, sizeof(g_cfg.profile_name), "Tailscale");
 }
 
-static void cfg_load(void) {
-    cfg_defaults();
-    SceUID fd = sceIoOpen(VPN_CFG_PATH, SCE_O_RDONLY, 0);
+static void sync_active_from_provider(void) {
+    if (g_cfg.provider == 0) {
+        g_cfg.mode = 0;
+        scpy(g_cfg.server_ip, sizeof(g_cfg.server_ip), g_cfg.ts_ip);
+        scpy(g_cfg.server_port, sizeof(g_cfg.server_port), g_cfg.ts_port);
+        scpy(g_cfg.profile_name, sizeof(g_cfg.profile_name), "Tailscale");
+    } else if (g_cfg.provider == 1) {
+        g_cfg.mode = (g_cfg.pv_mode == 1) ? 1 : 0;
+        scpy(g_cfg.server_ip, sizeof(g_cfg.server_ip), g_cfg.pv_ip);
+        scpy(g_cfg.server_port, sizeof(g_cfg.server_port), g_cfg.pv_port);
+        scpy(g_cfg.profile_name, sizeof(g_cfg.profile_name), "ProtonVPN");
+    } else if (g_cfg.provider == 2) {
+        g_cfg.mode = 0;
+        scpy(g_cfg.server_ip, sizeof(g_cfg.server_ip), g_cfg.custom_ip);
+        scpy(g_cfg.server_port, sizeof(g_cfg.server_port), g_cfg.custom_port);
+        scpy(g_cfg.profile_name, sizeof(g_cfg.profile_name), "Custom-SOCKS5");
+    } else if (g_cfg.provider == 3) {
+        g_cfg.mode = 1;
+        scpy(g_cfg.server_ip, sizeof(g_cfg.server_ip), g_cfg.custom_ip);
+        scpy(g_cfg.server_port, sizeof(g_cfg.server_port), g_cfg.custom_port);
+        scpy(g_cfg.profile_name, sizeof(g_cfg.profile_name), "Custom-HTTP");
+    } else {
+        g_cfg.mode = 2;
+        scpy(g_cfg.server_ip, sizeof(g_cfg.server_ip), g_cfg.custom_ip);
+        scpy(g_cfg.server_port, sizeof(g_cfg.server_port), g_cfg.custom_port);
+        scpy(g_cfg.profile_name, sizeof(g_cfg.profile_name), "WireGuard");
+    }
+}
+
+static void load_peer_ini(const char *path, int is_ts) {
+    SceUID fd = sceIoOpen(path, SCE_O_RDONLY, 0);
     if (fd < 0) return;
-    char buf[1024];
+    char buf[768];
     SceSSize rd = sceIoRead(fd, buf, sizeof(buf) - 1);
     sceIoClose(fd);
     if (rd <= 0) return;
@@ -127,32 +187,82 @@ static void cfg_load(void) {
         while (*eq && *eq != '=') eq++;
         if (*eq != '=') continue;
         *eq = '\0';
+        if (is_ts) {
+            if (seq(line, "gateway_ip")) scpy(g_cfg.ts_ip, sizeof(g_cfg.ts_ip), eq + 1);
+            else if (seq(line, "gateway_port")) scpy(g_cfg.ts_port, sizeof(g_cfg.ts_port), eq + 1);
+        } else {
+            if (seq(line, "server_ip")) scpy(g_cfg.pv_ip, sizeof(g_cfg.pv_ip), eq + 1);
+            else if (seq(line, "server_port")) scpy(g_cfg.pv_port, sizeof(g_cfg.pv_port), eq + 1);
+            else if (seq(line, "mode")) g_cfg.pv_mode = parse_int(eq + 1) == 1 ? 1 : 0;
+        }
+    }
+}
+
+static void cfg_load(void) {
+    cfg_defaults();
+    load_peer_ini(TS_CFG_PATH, 1);
+    load_peer_ini(PV_CFG_PATH, 0);
+    SceUID fd = sceIoOpen(VPN_CFG_PATH, SCE_O_RDONLY, 0);
+    if (fd < 0) { sync_active_from_provider(); return; }
+    char buf[1280];
+    SceSSize rd = sceIoRead(fd, buf, sizeof(buf) - 1);
+    sceIoClose(fd);
+    if (rd <= 0) { sync_active_from_provider(); return; }
+    buf[rd] = '\0';
+    int has_prov = 0;
+    char *p = buf;
+    while (*p) {
+        char *line = p;
+        while (*p && *p != '\n' && *p != '\r') p++;
+        if (*p) *p++ = '\0';
+        while (*p == '\n' || *p == '\r') p++;
+        char *eq = line;
+        while (*eq && *eq != '=') eq++;
+        if (*eq != '=') continue;
+        *eq = '\0';
         const char *k = line, *v = eq + 1;
         if (seq(k, "enabled")) g_cfg.enabled = parse_int(v);
+        else if (seq(k, "provider")) { g_cfg.provider = parse_int(v); has_prov = 1; }
         else if (seq(k, "mode")) g_cfg.mode = parse_int(v);
         else if (seq(k, "bypass_lan")) g_cfg.bypass_lan = parse_int(v);
         else if (seq(k, "scope_vfin_only")) g_cfg.scope_vfin_only = parse_int(v);
         else if (seq(k, "server_ip")) scpy(g_cfg.server_ip, sizeof(g_cfg.server_ip), v);
         else if (seq(k, "server_port")) scpy(g_cfg.server_port, sizeof(g_cfg.server_port), v);
+        else if (seq(k, "ts_ip")) scpy(g_cfg.ts_ip, sizeof(g_cfg.ts_ip), v);
+        else if (seq(k, "ts_port")) scpy(g_cfg.ts_port, sizeof(g_cfg.ts_port), v);
+        else if (seq(k, "pv_ip")) scpy(g_cfg.pv_ip, sizeof(g_cfg.pv_ip), v);
+        else if (seq(k, "pv_port")) scpy(g_cfg.pv_port, sizeof(g_cfg.pv_port), v);
+        else if (seq(k, "pv_mode")) g_cfg.pv_mode = parse_int(v);
+        else if (seq(k, "custom_ip")) scpy(g_cfg.custom_ip, sizeof(g_cfg.custom_ip), v);
+        else if (seq(k, "custom_port")) scpy(g_cfg.custom_port, sizeof(g_cfg.custom_port), v);
         else if (seq(k, "username")) scpy(g_cfg.username, sizeof(g_cfg.username), v);
         else if (seq(k, "password")) scpy(g_cfg.password, sizeof(g_cfg.password), v);
         else if (seq(k, "wg_pubkey")) scpy(g_cfg.wg_pubkey, sizeof(g_cfg.wg_pubkey), v);
         else if (seq(k, "wg_address")) scpy(g_cfg.wg_address, sizeof(g_cfg.wg_address), v);
         else if (seq(k, "profile_name")) scpy(g_cfg.profile_name, sizeof(g_cfg.profile_name), v);
     }
+    if (!has_prov) {
+        if (sceClibStrncmp(g_cfg.profile_name, "Tailscale", 9) == 0) g_cfg.provider = 0;
+        else if (sceClibStrncmp(g_cfg.profile_name, "Proton", 6) == 0) g_cfg.provider = 1;
+        else if (g_cfg.mode == 1) g_cfg.provider = 3;
+        else if (g_cfg.mode == 2) g_cfg.provider = 4;
+        else g_cfg.provider = 2;
+    }
 }
 
 static void cfg_save(void) {
     sceIoMkdir("ux0:data", 0777);
     sceIoMkdir(VPN_DIR, 0777);
-    char out[1024];
+    char out[1280];
     int len = sceClibSnprintf(out, sizeof(out),
-        "enabled=%d\nmode=%d\nbypass_lan=%d\nscope_vfin_only=%d\n"
-        "server_ip=%s\nserver_port=%s\nusername=%s\npassword=%s\n"
-        "wg_pubkey=%s\nwg_address=%s\nprofile_name=%s\n",
-        g_cfg.enabled, g_cfg.mode, g_cfg.bypass_lan, g_cfg.scope_vfin_only,
-        g_cfg.server_ip, g_cfg.server_port, g_cfg.username, g_cfg.password,
-        g_cfg.wg_pubkey, g_cfg.wg_address, g_cfg.profile_name);
+        "enabled=%d\nprovider=%d\nmode=%d\nbypass_lan=%d\nscope_vfin_only=%d\n"
+        "server_ip=%s\nserver_port=%s\nts_ip=%s\nts_port=%s\n"
+        "pv_ip=%s\npv_port=%s\npv_mode=%d\ncustom_ip=%s\ncustom_port=%s\n"
+        "username=%s\npassword=%s\nwg_pubkey=%s\nwg_address=%s\nprofile_name=%s\n",
+        g_cfg.enabled, g_cfg.provider, g_cfg.mode, g_cfg.bypass_lan, g_cfg.scope_vfin_only,
+        g_cfg.server_ip, g_cfg.server_port, g_cfg.ts_ip, g_cfg.ts_port,
+        g_cfg.pv_ip, g_cfg.pv_port, g_cfg.pv_mode, g_cfg.custom_ip, g_cfg.custom_port,
+        g_cfg.username, g_cfg.password, g_cfg.wg_pubkey, g_cfg.wg_address, g_cfg.profile_name);
     if (len <= 0) return;
     SceUID fd = sceIoOpen(VPN_CFG_PATH, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777);
     if (fd >= 0) {
@@ -166,8 +276,9 @@ static int get_key_int_patched(const char *category, const char *name, int *valu
         if (value && name) {
             cfg_load();
             if (seq(name, "enabled")) *value = g_cfg.enabled ? 1 : 0;
-            else if (seq(name, "mode")) *value = g_cfg.mode;
+            else if (seq(name, "provider")) *value = g_cfg.provider;
             else if (seq(name, "bypass_lan")) *value = g_cfg.bypass_lan ? 1 : 0;
+            else if (seq(name, "pv_mode")) *value = g_cfg.pv_mode ? 1 : 0;
             else *value = 0;
         }
         return 0;
@@ -180,8 +291,14 @@ static int set_key_int_patched(const char *category, const char *name, int value
         if (name) {
             cfg_load();
             if (seq(name, "enabled")) g_cfg.enabled = value ? 1 : 0;
-            else if (seq(name, "mode")) g_cfg.mode = (value >= 0 && value <= 2) ? value : 0;
-            else if (seq(name, "bypass_lan")) g_cfg.bypass_lan = value ? 1 : 0;
+            else if (seq(name, "provider")) {
+                g_cfg.provider = (value >= 0 && value <= 4) ? value : 0;
+                sync_active_from_provider();
+            } else if (seq(name, "bypass_lan")) g_cfg.bypass_lan = value ? 1 : 0;
+            else if (seq(name, "pv_mode")) {
+                g_cfg.pv_mode = value ? 1 : 0;
+                if (g_cfg.provider == 1) sync_active_from_provider();
+            }
             cfg_save();
         }
         return 0;
@@ -196,6 +313,10 @@ static int get_key_str_patched(const char *category, const char *name, char *str
             cfg_load();
             if (seq(name, "server_ip")) scpy(string, (size_t)length, g_cfg.server_ip);
             else if (seq(name, "server_port")) scpy(string, (size_t)length, g_cfg.server_port);
+            else if (seq(name, "ts_ip")) scpy(string, (size_t)length, g_cfg.ts_ip);
+            else if (seq(name, "ts_port")) scpy(string, (size_t)length, g_cfg.ts_port);
+            else if (seq(name, "pv_ip")) scpy(string, (size_t)length, g_cfg.pv_ip);
+            else if (seq(name, "pv_port")) scpy(string, (size_t)length, g_cfg.pv_port);
             else if (seq(name, "username")) scpy(string, (size_t)length, g_cfg.username);
             else if (seq(name, "password")) scpy(string, (size_t)length, g_cfg.password);
         }
@@ -208,10 +329,37 @@ static int set_key_str_patched(const char *category, const char *name, const cha
     if (category && sceClibStrncmp(category, "/CONFIG/VITAVPN", 15) == 0) {
         if (string && name) {
             cfg_load();
-            if (seq(name, "server_ip")) scpy(g_cfg.server_ip, sizeof(g_cfg.server_ip), string);
-            else if (seq(name, "server_port")) {
+            if (seq(name, "server_ip")) {
+                scpy(g_cfg.server_ip, sizeof(g_cfg.server_ip), string);
+                if (g_cfg.provider == 0) scpy(g_cfg.ts_ip, sizeof(g_cfg.ts_ip), string);
+                else if (g_cfg.provider == 1) scpy(g_cfg.pv_ip, sizeof(g_cfg.pv_ip), string);
+                else scpy(g_cfg.custom_ip, sizeof(g_cfg.custom_ip), string);
+            } else if (seq(name, "server_port")) {
                 int p = parse_int(string);
-                if (p > 0 && p <= 65535) scpy(g_cfg.server_port, sizeof(g_cfg.server_port), string);
+                if (p > 0 && p <= 65535) {
+                    scpy(g_cfg.server_port, sizeof(g_cfg.server_port), string);
+                    if (g_cfg.provider == 0) scpy(g_cfg.ts_port, sizeof(g_cfg.ts_port), string);
+                    else if (g_cfg.provider == 1) scpy(g_cfg.pv_port, sizeof(g_cfg.pv_port), string);
+                    else scpy(g_cfg.custom_port, sizeof(g_cfg.custom_port), string);
+                }
+            } else if (seq(name, "ts_ip")) {
+                scpy(g_cfg.ts_ip, sizeof(g_cfg.ts_ip), string);
+                if (g_cfg.provider == 0) scpy(g_cfg.server_ip, sizeof(g_cfg.server_ip), string);
+            } else if (seq(name, "ts_port")) {
+                int p = parse_int(string);
+                if (p > 0 && p <= 65535) {
+                    scpy(g_cfg.ts_port, sizeof(g_cfg.ts_port), string);
+                    if (g_cfg.provider == 0) scpy(g_cfg.server_port, sizeof(g_cfg.server_port), string);
+                }
+            } else if (seq(name, "pv_ip")) {
+                scpy(g_cfg.pv_ip, sizeof(g_cfg.pv_ip), string);
+                if (g_cfg.provider == 1) scpy(g_cfg.server_ip, sizeof(g_cfg.server_ip), string);
+            } else if (seq(name, "pv_port")) {
+                int p = parse_int(string);
+                if (p > 0 && p <= 65535) {
+                    scpy(g_cfg.pv_port, sizeof(g_cfg.pv_port), string);
+                    if (g_cfg.provider == 1) scpy(g_cfg.server_port, sizeof(g_cfg.server_port), string);
+                }
             } else if (seq(name, "username")) scpy(g_cfg.username, sizeof(g_cfg.username), string);
             else if (seq(name, "password")) scpy(g_cfg.password, sizeof(g_cfg.password), string);
             cfg_save();
@@ -225,6 +373,8 @@ static int get_keys_info_patched(const char *category, SceRegMgrKeysInfo *info, 
     if (category && sceClibStrncmp(category, "/CONFIG/VITAVPN", 15) == 0) {
         if (info && info->name) {
             if (seq(info->name, "server_ip") || seq(info->name, "server_port") ||
+                seq(info->name, "ts_ip") || seq(info->name, "ts_port") ||
+                seq(info->name, "pv_ip") || seq(info->name, "pv_port") ||
                 seq(info->name, "username") || seq(info->name, "password")) {
                 info->type = 0x00030001;
             } else {

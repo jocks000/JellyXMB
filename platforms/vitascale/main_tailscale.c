@@ -40,9 +40,9 @@ unsigned int sceUserMainThreadStackSize = 1 * 1024 * 1024;
 #define VPN_CFG_PATH "ux0:data/VitaVPN/config.ini"
 #define VPN_LOG_PATH "ux0:data/VitaVPN/last_tunnel.txt"
 #define VFIN_CFG_PATH "ux0:data/VitaFin/config.json"
-#define PLUGIN_SRC "app0:plugin/vitavpn.suprx"
+#define PLUGIN_SRC "app0:/plugin/vitavpn.suprx"
 #define PLUGIN_DST "ur0:tai/vitavpn.suprx"
-#define SET_PLUGIN_SRC "app0:plugin/vitavpn_settings.suprx"
+#define SET_PLUGIN_SRC "app0:/plugin/vitavpn_settings.suprx"
 #define SET_PLUGIN_DST "ur0:tai/vitavpn_settings.suprx"
 #define TAI_CFG "ur0:tai/config.txt"
 #define TAI_BAK "ur0:tai/config.txt.bak"
@@ -53,6 +53,7 @@ typedef struct {
     char tailnet[96];
     char gateway_ip[48];
     int gateway_port;
+    int api_port;
     char proxy_user[64];
     char proxy_pass[64];
     int bypass_lan;
@@ -63,7 +64,6 @@ typedef struct {
     char hostname[64];
     char ip[32];
     char os[24];
-    char last_seen[32];
     int is_exit_node;
     int online;
 } TsDevice;
@@ -94,12 +94,13 @@ static int g_derp_count = 0;
 
 static bool g_plugin_installed = false;
 static bool g_tai_registered = false;
-static char g_status[256] = "Ready - Press TRIANGLE in Devices or DERP tab to sync live";
+static char g_status[256] = "Run start_tailscale_bridge.ps1 on PC then press Auto-Discover!";
 static uint32_t g_status_col = 0xFFE8F2FF;
 static char g_pub_ip[128] = "Not checked";
 static char g_last_tun[128] = "";
 
 static int g_tab = 0;
+static int g_adv_page = 0;
 static int g_sel_dash = 0;
 static int g_sel_dev = 0;
 static int g_scroll_dev = 0;
@@ -161,11 +162,11 @@ static bool copy_file_bin(const char *src, const char *dst) {
 }
 
 static void refresh_plugin_status(void) {
-    g_plugin_installed = file_exists(PLUGIN_DST);
+    g_plugin_installed = file_exists(PLUGIN_DST) && file_exists(SET_PLUGIN_DST);
     g_tai_registered = false;
     char *txt = read_text_file(TAI_CFG, NULL);
     if (txt) {
-        if (strstr(txt, "vitavpn.suprx") != NULL) g_tai_registered = true;
+        if (strstr(txt, "vitavpn.suprx") != NULL && strstr(txt, "vitavpn_settings.suprx") != NULL) g_tai_registered = true;
         free(txt);
     }
     char *log = read_text_file(VPN_LOG_PATH, NULL);
@@ -182,13 +183,36 @@ static void refresh_plugin_status(void) {
 static void sync_vitavpn_ini(void) {
     sceIoMkdir("ux0:data", 0777);
     sceIoMkdir(VPN_DIR, 0777);
-    char out[768];
+    char pv_ip[48] = "192.168.1.100", pv_port[12] = "8888", c_ip[48] = "192.168.1.100", c_port[12] = "1080";
+    int pv_mode = 1;
+    char *old = read_text_file(VPN_CFG_PATH, NULL);
+    if (old) {
+        char *p = old;
+        while (*p) {
+            char *line = p;
+            while (*p && *p != '\n' && *p != '\r') p++;
+            if (*p) *p++ = '\0';
+            while (*p == '\n' || *p == '\r') p++;
+            char *eq = strchr(line, '=');
+            if (!eq) continue;
+            *eq = '\0';
+            if (strcmp(line, "pv_ip") == 0) snprintf(pv_ip, sizeof(pv_ip), "%.47s", eq + 1);
+            else if (strcmp(line, "pv_port") == 0) snprintf(pv_port, sizeof(pv_port), "%.11s", eq + 1);
+            else if (strcmp(line, "pv_mode") == 0) pv_mode = atoi(eq + 1);
+            else if (strcmp(line, "custom_ip") == 0) snprintf(c_ip, sizeof(c_ip), "%.47s", eq + 1);
+            else if (strcmp(line, "custom_port") == 0) snprintf(c_port, sizeof(c_port), "%.11s", eq + 1);
+        }
+        free(old);
+    }
+    char out[1024];
     snprintf(out, sizeof(out),
-        "enabled=%d\nmode=0\nbypass_lan=%d\nscope_vfin_only=0\n"
-        "server_ip=%s\nserver_port=%d\nusername=%s\npassword=%s\n"
-        "profile_name=Tailscale\n",
+        "enabled=%d\nprovider=0\nmode=0\nbypass_lan=%d\nscope_vfin_only=0\n"
+        "server_ip=%s\nserver_port=%d\nts_ip=%s\nts_port=%d\n"
+        "pv_ip=%s\npv_port=%s\npv_mode=%d\ncustom_ip=%s\ncustom_port=%s\n"
+        "username=%s\npassword=%s\nprofile_name=Tailscale\n",
         g_cfg.enabled, g_cfg.bypass_lan,
-        g_cfg.gateway_ip, g_cfg.gateway_port,
+        g_cfg.gateway_ip, g_cfg.gateway_port, g_cfg.gateway_ip, g_cfg.gateway_port,
+        pv_ip, pv_port, pv_mode, c_ip, c_port,
         g_cfg.proxy_user, g_cfg.proxy_pass);
     write_text_file(VPN_CFG_PATH, out);
 }
@@ -199,6 +223,7 @@ static void cfg_defaults(void) {
     snprintf(g_cfg.tailnet, sizeof(g_cfg.tailnet), "-");
     snprintf(g_cfg.gateway_ip, sizeof(g_cfg.gateway_ip), "192.168.1.100");
     g_cfg.gateway_port = 1055;
+    g_cfg.api_port = 10551;
     g_cfg.bypass_lan = 1;
 }
 
@@ -208,9 +233,9 @@ static void cfg_save(void) {
     char out[768];
     snprintf(out, sizeof(out),
         "enabled=%d\napi_key=%s\ntailnet=%s\ngateway_ip=%s\n"
-        "gateway_port=%d\nproxy_user=%s\nproxy_pass=%s\nbypass_lan=%d\n",
+        "gateway_port=%d\napi_port=%d\nproxy_user=%s\nproxy_pass=%s\nbypass_lan=%d\n",
         g_cfg.enabled, g_cfg.api_key, g_cfg.tailnet, g_cfg.gateway_ip,
-        g_cfg.gateway_port, g_cfg.proxy_user, g_cfg.proxy_pass, g_cfg.bypass_lan);
+        g_cfg.gateway_port, g_cfg.api_port, g_cfg.proxy_user, g_cfg.proxy_pass, g_cfg.bypass_lan);
     write_text_file(TS_CFG_PATH, out);
     sync_vitavpn_ini();
 }
@@ -236,6 +261,7 @@ static void cfg_load(void) {
         else if (strcmp(k, "tailnet") == 0) snprintf(g_cfg.tailnet, sizeof(g_cfg.tailnet), "%.95s", v);
         else if (strcmp(k, "gateway_ip") == 0) snprintf(g_cfg.gateway_ip, sizeof(g_cfg.gateway_ip), "%.47s", v);
         else if (strcmp(k, "gateway_port") == 0) g_cfg.gateway_port = atoi(v);
+        else if (strcmp(k, "api_port") == 0) g_cfg.api_port = atoi(v);
         else if (strcmp(k, "proxy_user") == 0) snprintf(g_cfg.proxy_user, sizeof(g_cfg.proxy_user), "%.63s", v);
         else if (strcmp(k, "proxy_pass") == 0) snprintf(g_cfg.proxy_pass, sizeof(g_cfg.proxy_pass), "%.63s", v);
         else if (strcmp(k, "bypass_lan") == 0) g_cfg.bypass_lan = atoi(v);
@@ -243,6 +269,7 @@ static void cfg_load(void) {
     free(txt);
     if (!g_cfg.tailnet[0]) snprintf(g_cfg.tailnet, sizeof(g_cfg.tailnet), "-");
     if (g_cfg.gateway_port <= 0) g_cfg.gateway_port = 1055;
+    if (g_cfg.api_port <= 0) g_cfg.api_port = 10551;
 }
 
 static bool install_tai_plugin(void) {
@@ -354,7 +381,7 @@ static long http_get(const char *url, const char *bearer, bool use_proxy, MemBuf
     CURL *c = curl_easy_init();
     if (!c) return -1;
     struct curl_slist *hdrs = NULL;
-    hdrs = curl_slist_append(hdrs, "User-Agent: VitaScale/1.0");
+    hdrs = curl_slist_append(hdrs, "User-Agent: VitaScale/1.1");
     hdrs = curl_slist_append(hdrs, "Accept: application/json");
     if (bearer && bearer[0]) {
         char auth[200];
@@ -365,8 +392,9 @@ static long http_get(const char *url, const char *bearer, bool use_proxy, MemBuf
     curl_easy_setopt(c, CURLOPT_HTTPHEADER, hdrs);
     curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, curl_write_cb);
     curl_easy_setopt(c, CURLOPT_WRITEDATA, out);
-    curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 6L);
-    curl_easy_setopt(c, CURLOPT_TIMEOUT, 12L);
+    curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 5L);
+    curl_easy_setopt(c, CURLOPT_TIMEOUT, 10L);
     curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 0L);
     curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 0L);
     if (use_proxy && g_cfg.gateway_ip[0] && g_cfg.gateway_port > 0) {
@@ -411,11 +439,130 @@ static int tcp_ping_ms(const char *ipv4, int port) {
     return (int)((t1 - t0) / 1000ULL);
 }
 
+static void parse_devices_json(const char *json_str, const char *src_name) {
+    cJSON *root = cJSON_Parse(json_str);
+    if (!root) { set_status(0xFF6070FF, "Invalid JSON from %s", src_name); return; }
+    const cJSON *arr = cJSON_GetObjectItemCaseSensitive(root, "devices");
+    g_dev_count = 0;
+    const cJSON *it = NULL;
+    cJSON_ArrayForEach(it, arr) {
+        if (g_dev_count >= MAX_DEVICES) break;
+        TsDevice *d = &g_devs[g_dev_count];
+        memset(d, 0, sizeof(*d));
+        const cJSON *nm = cJSON_GetObjectItemCaseSensitive(it, "name");
+        const cJSON *hn = cJSON_GetObjectItemCaseSensitive(it, "hostname");
+        const cJSON *os = cJSON_GetObjectItemCaseSensitive(it, "os");
+        const cJSON *co = cJSON_GetObjectItemCaseSensitive(it, "connectedToControl");
+        const cJSON *on = cJSON_GetObjectItemCaseSensitive(it, "online");
+        const cJSON *ip = cJSON_GetObjectItemCaseSensitive(it, "ip");
+        const cJSON *addrs = cJSON_GetObjectItemCaseSensitive(it, "addresses");
+        const cJSON *ex = cJSON_GetObjectItemCaseSensitive(it, "exit_node");
+        if (cJSON_IsString(nm)) snprintf(d->name, sizeof(d->name), "%.63s", nm->valuestring);
+        if (cJSON_IsString(hn)) snprintf(d->hostname, sizeof(d->hostname), "%.63s", hn->valuestring);
+        if (cJSON_IsString(os)) snprintf(d->os, sizeof(d->os), "%.23s", os->valuestring);
+        if (cJSON_IsBool(on)) d->online = cJSON_IsTrue(on) ? 1 : 0;
+        else d->online = (cJSON_IsBool(co) && cJSON_IsTrue(co)) ? 1 : 0;
+        if (cJSON_IsString(ip) && ip->valuestring[0]) {
+            snprintf(d->ip, sizeof(d->ip), "%.31s", ip->valuestring);
+        } else {
+            const cJSON *a0 = cJSON_IsArray(addrs) ? cJSON_GetArrayItem(addrs, 0) : NULL;
+            if (cJSON_IsString(a0)) snprintf(d->ip, sizeof(d->ip), "%.31s", a0->valuestring);
+        }
+        if (cJSON_IsBool(ex) && cJSON_IsTrue(ex)) d->is_exit_node = 1;
+        const cJSON *er = cJSON_GetObjectItemCaseSensitive(it, "enabledRoutes");
+        if (cJSON_IsArray(er)) {
+            const cJSON *rt = NULL;
+            cJSON_ArrayForEach(rt, er) {
+                if (cJSON_IsString(rt) && strcmp(rt->valuestring, "0.0.0.0/0") == 0) d->is_exit_node = 1;
+            }
+        }
+        g_dev_count++;
+    }
+    cJSON_Delete(root);
+    g_sel_dev = 0;
+    g_scroll_dev = 0;
+    set_status(0xFF78FF96, "Synced %d Tailnet devices via %s!", g_dev_count, src_name);
+}
+
+static void fetch_tailnet_devices(void) {
+    if (g_cfg.gateway_ip[0]) {
+        char burl[128];
+        snprintf(burl, sizeof(burl), "http://%s:%d/peers", g_cfg.gateway_ip, g_cfg.api_port);
+        MemBuf mb;
+        char err[64] = {0};
+        long code = http_get(burl, NULL, false, &mb, err, sizeof(err));
+        if (code == 200 && mb.data) {
+            parse_devices_json((const char *)mb.data, "PC Tailscale Bridge");
+            free(mb.data);
+            return;
+        }
+        free(mb.data);
+    }
+    if (!g_cfg.api_key[0]) {
+        set_status(0xFF55C0FF, "Start PC Bridge (start_tailscale_bridge.ps1) OR set Tailscale API Key in Advanced!");
+        return;
+    }
+    char url[256];
+    snprintf(url, sizeof(url), "https://api.tailscale.com/api/v2/tailnet/%s/devices",
+        g_cfg.tailnet[0] ? g_cfg.tailnet : "-");
+    MemBuf mb;
+    char err[96] = {0};
+    long code = http_get(url, g_cfg.api_key, false, &mb, err, sizeof(err));
+    if (code != 200 || !mb.data) {
+        set_status(0xFF6070FF, "Tailscale API failed (HTTP %ld %s)", code, err);
+        free(mb.data);
+        return;
+    }
+    parse_devices_json((const char *)mb.data, "api.tailscale.com");
+    free(mb.data);
+}
+
+static void discover_pc_bridge(void) {
+    int s = sceNetSocket("ts_disc", SCE_NET_AF_INET, SCE_NET_SOCK_DGRAM, 0);
+    if (s < 0) { set_status(0xFF6070FF, "UDP socket failed"); return; }
+    int bc = 1;
+    sceNetSetsockopt(s, SCE_NET_SOL_SOCKET, SCE_NET_SO_BROADCAST, &bc, sizeof(bc));
+    int tmo = 2200000;
+    sceNetSetsockopt(s, SCE_NET_SOL_SOCKET, SCE_NET_SO_RCVTIMEO, &tmo, sizeof(tmo));
+
+    SceNetSockaddrIn dst;
+    memset(&dst, 0, sizeof(dst));
+    dst.sin_len = sizeof(dst);
+    dst.sin_family = SCE_NET_AF_INET;
+    dst.sin_port = sceNetHtons(10550);
+    dst.sin_addr.s_addr = 0xFFFFFFFFu;
+
+    const char *msg = "VITASCALE_DISCOVER";
+    sceNetSendto(s, msg, (unsigned)strlen(msg), 0, (const SceNetSockaddr *)&dst, sizeof(dst));
+
+    char rep[128];
+    memset(rep, 0, sizeof(rep));
+    SceNetSockaddrIn from;
+    unsigned int flen = sizeof(from);
+    int n = sceNetRecvfrom(s, rep, sizeof(rep) - 1, 0, (SceNetSockaddr *)&from, &flen);
+    sceNetSocketClose(s);
+
+    if (n > 0 && strncmp(rep, "VITASCALE_OK:", 13) == 0) {
+        char ip_s[32] = {0};
+        sceNetInetNtop(SCE_NET_AF_INET, &from.sin_addr, ip_s, sizeof(ip_s));
+        int sp = 1055, ap = 10551;
+        sscanf(rep + 13, "%d:%d", &sp, &ap);
+        snprintf(g_cfg.gateway_ip, sizeof(g_cfg.gateway_ip), "%.47s", ip_s);
+        g_cfg.gateway_port = sp;
+        g_cfg.api_port = ap;
+        g_cfg.enabled = 1;
+        cfg_save();
+        fetch_tailnet_devices();
+        set_status(0xFF78FF96, "Found PC Tailscale Bridge at %s:%d (%d peers synced)!", ip_s, sp, g_dev_count);
+    } else {
+        set_status(0xFF6070FF, "No PC Bridge found on Wi-Fi. Run platforms/vitascale/start_tailscale_bridge.ps1 on PC!");
+    }
+}
+
 static void test_tunnel_and_ip(void) {
-    set_status(0xFF78D8FF, "Testing Tailscale SOCKS5 gateway %s:%d...", g_cfg.gateway_ip, g_cfg.gateway_port);
     int s = sceNetSocket("ts_gw", SCE_NET_AF_INET, SCE_NET_SOCK_STREAM, 0);
     if (s < 0) { set_status(0xFF6070FF, "Socket init failed"); return; }
-    int tmo = 4000000;
+    int tmo = 3500000;
     sceNetSetsockopt(s, SCE_NET_SOL_SOCKET, SCE_NET_SO_SNDTIMEO, &tmo, sizeof(tmo));
     sceNetSetsockopt(s, SCE_NET_SOL_SOCKET, SCE_NET_SO_RCVTIMEO, &tmo, sizeof(tmo));
     SceNetSockaddrIn sa;
@@ -425,7 +572,7 @@ static void test_tunnel_and_ip(void) {
     sa.sin_port = sceNetHtons((uint16_t)g_cfg.gateway_port);
     if (sceNetInetPton(SCE_NET_AF_INET, g_cfg.gateway_ip, &sa.sin_addr) != 1) {
         sceNetSocketClose(s);
-        set_status(0xFF6070FF, "Invalid Gateway IP: %s", g_cfg.gateway_ip);
+        set_status(0xFF6070FF, "Invalid Bridge IP: %s", g_cfg.gateway_ip);
         return;
     }
     uint64_t t0 = sceKernelGetProcessTimeWide();
@@ -433,8 +580,7 @@ static void test_tunnel_and_ip(void) {
     uint64_t t1 = sceKernelGetProcessTimeWide();
     if (rc < 0) {
         sceNetSocketClose(s);
-        set_status(0xFF6070FF, "Bridge unreachable at %s:%d (run tailscaled --socks5-server=0.0.0.0:%d)",
-            g_cfg.gateway_ip, g_cfg.gateway_port, g_cfg.gateway_port);
+        set_status(0xFF6070FF, "Bridge unreachable at %s:%d - run start_tailscale_bridge.ps1 on PC!", g_cfg.gateway_ip, g_cfg.gateway_port);
         return;
     }
     int ms = (int)((t1 - t0) / 1000ULL);
@@ -465,61 +611,7 @@ static void test_tunnel_and_ip(void) {
         }
     }
     free(mb.data);
-    set_status(0xFF78FF96, "Tailscale SOCKS5 OK (%d ms) | Exit IP: %s", ms, g_pub_ip);
-}
-
-static void fetch_tailnet_devices(void) {
-    if (!g_cfg.api_key[0]) {
-        set_status(0xFF55C0FF, "Set your Tailscale API key (tskey-api-...) in Dashboard first!");
-        return;
-    }
-    char url[256];
-    snprintf(url, sizeof(url), "https://api.tailscale.com/api/v2/tailnet/%s/devices",
-        g_cfg.tailnet[0] ? g_cfg.tailnet : "-");
-    MemBuf mb;
-    char err[96] = {0};
-    long code = http_get(url, g_cfg.api_key, g_cfg.enabled != 0, &mb, err, sizeof(err));
-    if (code != 200 || !mb.data) {
-        set_status(0xFF6070FF, "Tailscale API failed (HTTP %ld %s)", code, err);
-        free(mb.data);
-        return;
-    }
-    cJSON *root = cJSON_Parse((const char *)mb.data);
-    free(mb.data);
-    if (!root) { set_status(0xFF6070FF, "Invalid JSON from Tailscale API"); return; }
-    const cJSON *arr = cJSON_GetObjectItemCaseSensitive(root, "devices");
-    g_dev_count = 0;
-    const cJSON *it = NULL;
-    cJSON_ArrayForEach(it, arr) {
-        if (g_dev_count >= MAX_DEVICES) break;
-        TsDevice *d = &g_devs[g_dev_count];
-        memset(d, 0, sizeof(*d));
-        const cJSON *nm = cJSON_GetObjectItemCaseSensitive(it, "name");
-        const cJSON *hn = cJSON_GetObjectItemCaseSensitive(it, "hostname");
-        const cJSON *os = cJSON_GetObjectItemCaseSensitive(it, "os");
-        const cJSON *ls = cJSON_GetObjectItemCaseSensitive(it, "lastSeen");
-        const cJSON *co = cJSON_GetObjectItemCaseSensitive(it, "connectedToControl");
-        const cJSON *addrs = cJSON_GetObjectItemCaseSensitive(it, "addresses");
-        if (cJSON_IsString(nm)) snprintf(d->name, sizeof(d->name), "%.63s", nm->valuestring);
-        if (cJSON_IsString(hn)) snprintf(d->hostname, sizeof(d->hostname), "%.63s", hn->valuestring);
-        if (cJSON_IsString(os)) snprintf(d->os, sizeof(d->os), "%.23s", os->valuestring);
-        if (cJSON_IsString(ls)) snprintf(d->last_seen, sizeof(d->last_seen), "%.19s", ls->valuestring);
-        d->online = (cJSON_IsBool(co) && cJSON_IsTrue(co)) ? 1 : 0;
-        const cJSON *a0 = cJSON_IsArray(addrs) ? cJSON_GetArrayItem(addrs, 0) : NULL;
-        if (cJSON_IsString(a0)) snprintf(d->ip, sizeof(d->ip), "%.31s", a0->valuestring);
-        const cJSON *er = cJSON_GetObjectItemCaseSensitive(it, "enabledRoutes");
-        if (cJSON_IsArray(er)) {
-            const cJSON *rt = NULL;
-            cJSON_ArrayForEach(rt, er) {
-                if (cJSON_IsString(rt) && strcmp(rt->valuestring, "0.0.0.0/0") == 0) d->is_exit_node = 1;
-            }
-        }
-        g_dev_count++;
-    }
-    cJSON_Delete(root);
-    g_sel_dev = 0;
-    g_scroll_dev = 0;
-    set_status(0xFF78FF96, "Synced %d Tailnet devices from api.tailscale.com", g_dev_count);
+    set_status(0xFF78FF96, "Tailscale Bridge OK (%d ms) | Exit IP: %s", ms, g_pub_ip);
 }
 
 static void fetch_derp_map(void) {
@@ -696,67 +788,79 @@ static void draw_header(void) {
 }
 
 static void render_dashboard(void) {
-    char key_mask[48];
-    if (g_cfg.api_key[0]) {
-        snprintf(key_mask, sizeof(key_mask), "%.14s... (%d chars)", g_cfg.api_key, (int)strlen(g_cfg.api_key));
+    if (g_adv_page == 0) {
+        const char *labels[5] = {
+            "Tailscale Tunnel",
+            "Auto-Discover PC Bridge",
+            "Bridge IP (Manual)",
+            "Test Tunnel & Exit IP",
+            "Advanced Options  >"
+        };
+        const char *vals[5] = {
+            g_cfg.enabled ? "CONNECTED (Active VPN: Tailscale)" : "DISCONNECTED (OFF)",
+            "Find PC running start_tailscale_bridge.ps1",
+            g_cfg.gateway_ip,
+            "Verify SOCKS5 + Check Public IP",
+            "API Key, Tailnet, Port, LAN, Plugins"
+        };
+        float y = 92.0f;
+        for (int i = 0; i < 5; i++) {
+            bool sel = (i == g_sel_dash);
+            vita2d_draw_rectangle(24, y, 588, 56, sel ? RGBA8(58, 115, 225, 220) : RGBA8(16, 24, 46, 185));
+            if (sel) vita2d_draw_rectangle(24, y, 5, 56, RGBA8(120, 225, 255, 255));
+            vita2d_font_draw_text(g_f_bold, 40, (int)(y + 24), 0xFFFFFFFF, 17, labels[i]);
+            uint32_t vc = (i == 0) ? (g_cfg.enabled ? 0xFF78FF96 : 0xFF8898FF) : 0xFFBFD8F8;
+            vita2d_font_draw_text(g_f_reg, 40, (int)(y + 44), vc, 14, vals[i]);
+            y += 64.0f;
+        }
     } else {
-        snprintf(key_mask, sizeof(key_mask), "(not set - press X to enter)");
-    }
-    char port_s[16];
-    snprintf(port_s, sizeof(port_s), "%d", g_cfg.gateway_port);
-
-    const char *labels[9] = {
-        "Tailscale Tunnel",
-        "Tailscale API Key",
-        "Tailnet Name",
-        "SOCKS5 Bridge IP",
-        "SOCKS5 Bridge Port",
-        "Bypass Local LAN",
-        "Test Bridge & Exit IP",
-        g_plugin_installed ? "Reinstall vitavpn.suprx" : "Install vitavpn.suprx",
-        "Uninstall vitavpn.suprx"
-    };
-    const char *vals[9] = {
-        g_cfg.enabled ? "CONNECTED (ON)" : "DISCONNECTED (OFF)",
-        key_mask,
-        g_cfg.tailnet,
-        g_cfg.gateway_ip,
-        port_s,
-        g_cfg.bypass_lan ? "YES (100.64/10 tunneled)" : "NO (All traffic)",
-        "Run live SOCKS5 + IP check",
-        g_tai_registered ? "Registered in ur0:tai/config.txt" : "Not registered yet",
-        "Remove plugin from ur0:tai/"
-    };
-
-    float y = 84.0f;
-    for (int i = 0; i < 9; i++) {
-        bool sel = (i == g_sel_dash);
-        uint32_t bg = sel ? RGBA8(58, 115, 225, 215) : RGBA8(16, 24, 46, 175);
-        vita2d_draw_rectangle(24, y, 588, 38, bg);
-        if (sel) vita2d_draw_rectangle(24, y, 5, 38, RGBA8(120, 225, 255, 255));
-        vita2d_font_draw_text(g_f_bold, 38, (int)(y + 24), 0xFFFFFFFF, 16, labels[i]);
-        uint32_t vc = 0xFFD0E4FF;
-        if (i == 0) vc = g_cfg.enabled ? 0xFF78FF96 : 0xFF8898FF;
-        vita2d_font_draw_text(g_f_reg, 260, (int)(y + 24), vc, 15, vals[i]);
-        y += 42.0f;
+        char key_mask[48], port_s[16];
+        if (g_cfg.api_key[0]) snprintf(key_mask, sizeof(key_mask), "%.14s... (%d chars)", g_cfg.api_key, (int)strlen(g_cfg.api_key));
+        else snprintf(key_mask, sizeof(key_mask), "(optional if using PC Bridge)");
+        snprintf(port_s, sizeof(port_s), "%d", g_cfg.gateway_port);
+        const char *labels[7] = {
+            "Tailscale API Key",
+            "Tailnet Name",
+            "Bridge SOCKS5 Port",
+            "Bypass Local LAN",
+            "Install / Update Plugins",
+            "Uninstall Plugins",
+            "< Back to Dashboard"
+        };
+        const char *vals[7] = {
+            key_mask,
+            g_cfg.tailnet,
+            port_s,
+            g_cfg.bypass_lan ? "YES (100.64/10 tunneled)" : "NO (All traffic)",
+            g_tai_registered ? "Installed (vitavpn + Settings VPN)" : "Not installed yet",
+            "Remove plugins from ur0:tai/",
+            "Return to main Tailscale controls"
+        };
+        float y = 84.0f;
+        for (int i = 0; i < 7; i++) {
+            bool sel = (i == g_sel_dash);
+            vita2d_draw_rectangle(24, y, 588, 46, sel ? RGBA8(58, 115, 225, 220) : RGBA8(16, 24, 46, 185));
+            if (sel) vita2d_draw_rectangle(24, y, 5, 46, RGBA8(120, 225, 255, 255));
+            vita2d_font_draw_text(g_f_bold, 40, (int)(y + 28), 0xFFFFFFFF, 16, labels[i]);
+            vita2d_font_draw_text(g_f_reg, 258, (int)(y + 28), 0xFFD0E4FF, 14, vals[i]);
+            y += 52.0f;
+        }
     }
 
     vita2d_draw_rectangle(630, 84, 306, 374, RGBA8(14, 20, 40, 205));
     vita2d_draw_rectangle(630, 84, 306, 3, RGBA8(95, 170, 255, 190));
     vita2d_font_draw_text(g_f_bold, 646, 114, 0xFF95D0FF, 18, "Tailnet Status");
     vita2d_font_draw_textf(g_f_reg, 646, 146, g_plugin_installed ? 0xFF78FF96 : 0xFF6580FF, 15,
-        "Plugin: %s", g_plugin_installed ? "ur0:tai/vitavpn.suprx OK" : "Not installed");
-    vita2d_font_draw_textf(g_f_reg, 646, 170, g_tai_registered ? 0xFF78FF96 : 0xFF6580FF, 15,
-        "taiHEN: %s", g_tai_registered ? "Active in config.txt" : "Not registered");
-    vita2d_font_draw_textf(g_f_reg, 646, 198, 0xFFD8EAFF, 14, "Exit IP:");
-    vita2d_font_draw_text(g_f_bold, 646, 218, 0xFF90FFB8, 14, g_pub_ip);
-    vita2d_font_draw_textf(g_f_reg, 646, 248, 0xFFD8EAFF, 14, "Peers Loaded: %d", g_dev_count);
-    vita2d_font_draw_textf(g_f_reg, 646, 270, 0xFFD8EAFF, 14, "DERP Regions: %d", g_derp_count);
-    vita2d_font_draw_text(g_f_reg, 646, 304, 0xFF9AB4D6, 13, "Last Tunneled Socket:");
-    vita2d_font_draw_text(g_f_reg, 646, 324, 0xFFFFFFFF, 13, g_last_tun[0] ? g_last_tun : "(none yet)");
-    vita2d_font_draw_text(g_f_reg, 646, 366, 0xFF88A8CC, 13, "Routes 100.64.0.0/10 Tailscale");
-    vita2d_font_draw_text(g_f_reg, 646, 386, 0xFF88A8CC, 13, "IPs + Exit Node across Vita");
-    vita2d_font_draw_text(g_f_reg, 646, 406, 0xFF88A8CC, 13, "apps including VitaFin.");
+        "Plugins: %s", (g_plugin_installed && g_tai_registered) ? "Installed & Active" : "Not installed");
+    vita2d_font_draw_textf(g_f_reg, 646, 172, 0xFFD8EAFF, 14, "Bridge: %s:%d", g_cfg.gateway_ip, g_cfg.gateway_port);
+    vita2d_font_draw_text(g_f_reg, 646, 202, 0xFFD8EAFF, 14, "Exit IP:");
+    vita2d_font_draw_text(g_f_bold, 646, 222, 0xFF90FFB8, 14, g_pub_ip);
+    vita2d_font_draw_textf(g_f_reg, 646, 252, 0xFFD8EAFF, 14, "Peers Loaded: %d", g_dev_count);
+    vita2d_font_draw_textf(g_f_reg, 646, 274, 0xFFD8EAFF, 14, "DERP Regions: %d", g_derp_count);
+    vita2d_font_draw_text(g_f_reg, 646, 306, 0xFF9AB4D6, 13, "Last Tunneled Socket:");
+    vita2d_font_draw_text(g_f_reg, 646, 326, 0xFFFFFFFF, 13, g_last_tun[0] ? g_last_tun : "(none yet)");
+    vita2d_font_draw_text(g_f_reg, 646, 366, 0xFF88A8CC, 13, "Also configurable in:");
+    vita2d_font_draw_text(g_f_bold, 646, 386, 0xFF95D8FF, 13, "Settings -> Network -> VPN");
     vita2d_font_draw_text(g_f_bold, 646, 440, 0xFF90D8FF, 14, "START: Reboot PS Vita");
 }
 
@@ -770,8 +874,8 @@ static void render_devices(void) {
     if (g_dev_count == 0) {
         vita2d_draw_rectangle(24, 126, 912, 110, RGBA8(16, 24, 46, 180));
         vita2d_font_draw_text(g_f_bold, 44, 162, 0xFFFFFFFF, 18, "No Tailnet devices loaded yet.");
-        vita2d_font_draw_text(g_f_reg, 44, 192, 0xFFB0C8E8, 15, "1. Enter your Tailscale API Key (tskey-api-...) in Dashboard or ux0:data/VitaScale/config.ini");
-        vita2d_font_draw_text(g_f_reg, 44, 216, 0xFF90D8FF, 15, "2. Press TRIANGLE to fetch live devices from api.tailscale.com");
+        vita2d_font_draw_text(g_f_reg, 44, 192, 0xFFB0C8E8, 15, "1. Run start_tailscale_bridge.ps1 on your Tailscale PC and click Auto-Discover.");
+        vita2d_font_draw_text(g_f_reg, 44, 216, 0xFF90D8FF, 15, "2. Press TRIANGLE here to pull all your live Tailscale machines (no API key needed!).");
         return;
     }
 
@@ -833,16 +937,14 @@ static void render_derps(void) {
 static void render_guide(void) {
     vita2d_draw_rectangle(24, 84, 912, 370, RGBA8(14, 22, 44, 210));
     vita2d_draw_rectangle(24, 84, 912, 3, RGBA8(95, 170, 255, 190));
-    vita2d_font_draw_text(g_f_bold, 44, 118, 0xFF95D0FF, 20, "How to Connect Your PS Vita to Tailscale");
-    vita2d_font_draw_text(g_f_reg, 44, 152, 0xFFFFFFFF, 15, "Because PS Vita has no kernel WireGuard TUN interface, VitaScale tunnels all Tailnet");
-    vita2d_font_draw_text(g_f_reg, 44, 174, 0xFFFFFFFF, 15, "100.64.0.0/10 traffic & Exit Nodes via Tailscale's official userspace SOCKS5 server:");
-    vita2d_draw_rectangle(44, 194, 872, 48, RGBA8(8, 12, 24, 235));
-    vita2d_font_draw_text(g_f_bold, 58, 224, 0xFF78FF96, 16, "tailscaled --tun=userspace-networking --socks5-server=0.0.0.0:1055");
-    vita2d_font_draw_text(g_f_reg, 44, 272, 0xFFD0E4FF, 15, "Step 1: Run that command on any PC, NAS, Raspberry Pi, or Docker container on your Wi-Fi.");
-    vita2d_font_draw_text(g_f_reg, 44, 298, 0xFFD0E4FF, 15, "Step 2: Enter that machine's LAN IP & port 1055 in Dashboard, and install vitavpn.suprx.");
-    vita2d_font_draw_text(g_f_reg, 44, 324, 0xFFD0E4FF, 15, "Step 3: Toggle Tailscale Tunnel ON, reboot once (START), and use VitaFin or any homebrew!");
-    vita2d_font_draw_text(g_f_reg, 44, 358, 0xFF95D0FF, 15, "Tip: In Tailnet Devices tab, press X on your Jellyfin PC to set VitaFin's server_url directly!");
-    vita2d_font_draw_text(g_f_reg, 44, 392, 0xFFA5B8D8, 14, "Config saved to: ux0:data/VitaScale/config.ini  &  ux0:data/VitaVPN/config.ini");
+    vita2d_font_draw_text(g_f_bold, 44, 118, 0xFF95D0FF, 20, "1-Click Tailscale Setup for PS Vita");
+    vita2d_font_draw_text(g_f_reg, 44, 152, 0xFFFFFFFF, 15, "On your Windows/Linux/Mac PC already logged into Tailscale, run:");
+    vita2d_draw_rectangle(44, 172, 872, 48, RGBA8(8, 12, 24, 235));
+    vita2d_font_draw_text(g_f_bold, 58, 202, 0xFF78FF96, 16, "powershell -ExecutionPolicy Bypass -File platforms\\vitascale\\start_tailscale_bridge.ps1");
+    vita2d_font_draw_text(g_f_reg, 44, 248, 0xFFD0E4FF, 15, "Step 1: Keep that PC window open on the same Wi-Fi / hotspot as your PS Vita.");
+    vita2d_font_draw_text(g_f_reg, 44, 274, 0xFFD0E4FF, 15, "Step 2: In VitaScale Dashboard, click 'Auto-Discover PC Bridge' -> auto-finds IP & syncs peers!");
+    vita2d_font_draw_text(g_f_reg, 44, 300, 0xFFD0E4FF, 15, "Step 3: Go to Advanced Options -> Install Plugins, reboot once (START).");
+    vita2d_font_draw_text(g_f_reg, 44, 334, 0xFF95D0FF, 15, "Tip: You can switch anytime between Tailscale and ProtonVPN in PS Vita Settings -> Network -> VPN!");
 }
 
 static void draw_footer(void) {
@@ -850,13 +952,15 @@ static void draw_footer(void) {
     vita2d_font_draw_text(g_f_reg, 20, 492, g_status_col, 15, g_status);
     vita2d_draw_rectangle(0, 504, SCREEN_W, 40, RGBA8(6, 10, 20, 245));
     if (g_tab == 0) {
-        vita2d_font_draw_text(g_f_bold, 20, 529, 0xFF95D8FF, 14, "L/R: Tabs   D-Pad: Move   X: Toggle/Edit   START: Reboot   SELECT: Exit");
+        vita2d_font_draw_text(g_f_bold, 20, 529, 0xFF95D8FF, 14,
+            g_adv_page ? "D-Pad: Move   X: Edit/Action   O: Back   START: Reboot"
+                       : "L/R: Tabs   D-Pad: Move   X: Select   START: Reboot   SELECT/O: Exit");
     } else if (g_tab == 1) {
         vita2d_font_draw_text(g_f_bold, 20, 529, 0xFF95D8FF, 14, "L/R: Tabs   TRIANGLE: Sync Tailnet   X: Set VitaFin Server   SQUARE: Ping :8096");
     } else if (g_tab == 2) {
         vita2d_font_draw_text(g_f_bold, 20, 529, 0xFF95D8FF, 14, "L/R: Tabs   TRIANGLE: Load DERP Map   X: Ping Selected   SQUARE: Benchmark Top 6");
     } else {
-        vita2d_font_draw_text(g_f_bold, 20, 529, 0xFF95D8FF, 14, "L/R: Tabs   START: Reboot Vita   SELECT: Exit");
+        vita2d_font_draw_text(g_f_bold, 20, 529, 0xFF95D8FF, 14, "L/R: Tabs   START: Reboot Vita   SELECT/O: Exit");
     }
 }
 
@@ -883,8 +987,8 @@ int main(void) {
     vita2d_init_advanced(2 * 1024 * 1024);
     vita2d_set_clear_color(RGBA8(8, 12, 24, 255));
     vita2d_set_vblank_wait(1);
-    g_f_reg = vita2d_load_font_file("app0:assets/fonts/xmb_regular.ttf");
-    g_f_bold = vita2d_load_font_file("app0:assets/fonts/xmb_bold.ttf");
+    g_f_reg = vita2d_load_font_file("app0:/assets/fonts/xmb_regular.ttf");
+    g_f_bold = vita2d_load_font_file("app0:/assets/fonts/xmb_bold.ttf");
     if (!g_f_bold) g_f_bold = g_f_reg;
 
     cfg_load();
@@ -900,42 +1004,59 @@ int main(void) {
         uint32_t pressed = pad.buttons & ~prev.buttons;
         prev = pad;
 
-        if (pressed & SCE_CTRL_LTRIGGER) { g_tab = (g_tab + 3) % 4; }
-        if (pressed & SCE_CTRL_RTRIGGER) { g_tab = (g_tab + 1) % 4; }
+        if (pressed & SCE_CTRL_LTRIGGER) { g_tab = (g_tab + 3) % 4; g_adv_page = 0; g_sel_dash = 0; }
+        if (pressed & SCE_CTRL_RTRIGGER) { g_tab = (g_tab + 1) % 4; g_adv_page = 0; g_sel_dash = 0; }
         if (pressed & SCE_CTRL_SELECT) { running = false; break; }
+        if (pressed & SCE_CTRL_CIRCLE) {
+            if (g_tab == 0 && g_adv_page == 1) { g_adv_page = 0; g_sel_dash = 4; }
+            else { running = false; break; }
+        }
         if (pressed & SCE_CTRL_START) { cfg_save(); scePowerRequestColdReset(); }
 
         if (g_tab == 0) {
-            if (pressed & SCE_CTRL_UP) g_sel_dash = (g_sel_dash + 8) % 9;
-            if (pressed & SCE_CTRL_DOWN) g_sel_dash = (g_sel_dash + 1) % 9;
+            int n_rows = g_adv_page ? 7 : 5;
+            if (pressed & SCE_CTRL_UP) g_sel_dash = (g_sel_dash + n_rows - 1) % n_rows;
+            if (pressed & SCE_CTRL_DOWN) g_sel_dash = (g_sel_dash + 1) % n_rows;
             if (pressed & SCE_CTRL_CROSS) {
-                if (g_sel_dash == 0) {
-                    g_cfg.enabled = !g_cfg.enabled;
-                    cfg_save();
-                    set_status(g_cfg.enabled ? 0xFF78FF96 : 0xFFA8B8D8,
-                        g_cfg.enabled ? "Tailscale Tunnel ENABLED in ux0:data/VitaVPN/config.ini" : "Tailscale Tunnel DISABLED");
-                } else if (g_sel_dash == 1) {
-                    if (edit_text_ime("Tailscale API Key (tskey-api-...)", g_cfg.api_key, sizeof(g_cfg.api_key))) cfg_save();
-                } else if (g_sel_dash == 2) {
-                    if (edit_text_ime("Tailnet Name (or - for default)", g_cfg.tailnet, sizeof(g_cfg.tailnet))) cfg_save();
-                } else if (g_sel_dash == 3) {
-                    if (edit_text_ime("Tailscale SOCKS5 Bridge IP", g_cfg.gateway_ip, sizeof(g_cfg.gateway_ip))) cfg_save();
-                } else if (g_sel_dash == 4) {
-                    char pbuf[16];
-                    snprintf(pbuf, sizeof(pbuf), "%d", g_cfg.gateway_port);
-                    if (edit_text_ime("SOCKS5 Bridge Port (default 1055)", pbuf, sizeof(pbuf))) {
-                        int v = atoi(pbuf);
-                        if (v > 0 && v <= 65535) { g_cfg.gateway_port = v; cfg_save(); }
+                if (g_adv_page == 0) {
+                    if (g_sel_dash == 0) {
+                        g_cfg.enabled = !g_cfg.enabled;
+                        cfg_save();
+                        set_status(g_cfg.enabled ? 0xFF78FF96 : 0xFFA8B8D8,
+                            g_cfg.enabled ? "Tailscale ENABLED & set as Active VPN!" : "Tailscale Tunnel DISABLED");
+                    } else if (g_sel_dash == 1) {
+                        discover_pc_bridge();
+                    } else if (g_sel_dash == 2) {
+                        if (edit_text_ime("Tailscale PC Bridge IP", g_cfg.gateway_ip, sizeof(g_cfg.gateway_ip))) cfg_save();
+                    } else if (g_sel_dash == 3) {
+                        test_tunnel_and_ip();
+                    } else if (g_sel_dash == 4) {
+                        g_adv_page = 1;
+                        g_sel_dash = 0;
                     }
-                } else if (g_sel_dash == 5) {
-                    g_cfg.bypass_lan = !g_cfg.bypass_lan;
-                    cfg_save();
-                } else if (g_sel_dash == 6) {
-                    test_tunnel_and_ip();
-                } else if (g_sel_dash == 7) {
-                    install_tai_plugin();
-                } else if (g_sel_dash == 8) {
-                    uninstall_tai_plugin();
+                } else {
+                    if (g_sel_dash == 0) {
+                        if (edit_text_ime("Tailscale API Key (tskey-api-...)", g_cfg.api_key, sizeof(g_cfg.api_key))) cfg_save();
+                    } else if (g_sel_dash == 1) {
+                        if (edit_text_ime("Tailnet Name (or - for default)", g_cfg.tailnet, sizeof(g_cfg.tailnet))) cfg_save();
+                    } else if (g_sel_dash == 2) {
+                        char pbuf[16];
+                        snprintf(pbuf, sizeof(pbuf), "%d", g_cfg.gateway_port);
+                        if (edit_text_ime("Bridge SOCKS5 Port (default 1055)", pbuf, sizeof(pbuf))) {
+                            int v = atoi(pbuf);
+                            if (v > 0 && v <= 65535) { g_cfg.gateway_port = v; cfg_save(); }
+                        }
+                    } else if (g_sel_dash == 3) {
+                        g_cfg.bypass_lan = !g_cfg.bypass_lan;
+                        cfg_save();
+                    } else if (g_sel_dash == 4) {
+                        install_tai_plugin();
+                    } else if (g_sel_dash == 5) {
+                        uninstall_tai_plugin();
+                    } else if (g_sel_dash == 6) {
+                        g_adv_page = 0;
+                        g_sel_dash = 4;
+                    }
                 }
             }
         } else if (g_tab == 1) {
@@ -953,7 +1074,7 @@ int main(void) {
                 if (pressed & SCE_CTRL_SQUARE) {
                     int ms = tcp_ping_ms(g_devs[g_sel_dev].ip, 8096);
                     if (ms >= 0) set_status(0xFF78FF96, "Peer %s:8096 reachable in %d ms!", g_devs[g_sel_dev].ip, ms);
-                    else set_status(0xFF6070FF, "Peer %s:8096 unreachable (enable Tunnel & reboot if needed)", g_devs[g_sel_dev].ip);
+                    else set_status(0xFF6070FF, "Peer %s:8096 direct ping failed (test via VitaFin with tunnel ON)", g_devs[g_sel_dev].ip);
                 }
             }
         } else if (g_tab == 2) {

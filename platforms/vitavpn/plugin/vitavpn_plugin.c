@@ -382,7 +382,9 @@ int module_start(SceSize args, const void *argp) {
     char titleid[16];
     zmem(titleid, sizeof(titleid));
     if (sceAppMgrAppParamGetString(0, 12, titleid, sizeof(titleid)) >= 0) {
-        if (seq(titleid, "VITASHELL") || seq(titleid, "VVPN00001") || seq(titleid, "NPXS10000") || seq(titleid, "NPXS10015")) {
+        if (seq(titleid, "VITASHELL") || seq(titleid, "VVPN00001") ||
+            seq(titleid, "VTSL00001") || seq(titleid, "VPVN00001") ||
+            seq(titleid, "NPXS10000") || seq(titleid, "NPXS10015")) {
             return SCE_KERNEL_START_SUCCESS;
         }
     }

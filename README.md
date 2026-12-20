@@ -8,7 +8,7 @@ Multi-platform **PlayStation 3 XMB (XrossMediaBar)** **Jellyfin** client + **PS 
 |---|---|---|
 | **PlayStation Vita** | Native C / VitaSDK (`720p`, `stb_image`, `sceAvPlayer` + `vita2d`, 7 languages) | [src/](src/), [CMakeLists.txt](CMakeLists.txt), [build.ps1](build.ps1) |
 | **VitaVPN (PS Vita)** | taiHEN `vitavpn.suprx` system-wide `SceNet` SOCKS5 / HTTP CONNECT tunnel + `vitavpn_settings.suprx` native **Settings -> Network -> VPN** menu (`*NPXS10015`) + `.VPK` Installer (`VVPN00001`) | [platforms/vitavpn/](platforms/vitavpn/) |
-| **VitaScale (PS Vita)** | Native **Tailscale** client (`VTSL00001`) — live Tailnet API devices, live DERP relay ping, SOCKS5 bridge + VitaFin auto-config | [platforms/vitascale/](platforms/vitascale/) |
+| **VitaScale (PS Vita)** | Native **Tailscale** client (`VTSL00001`) — 1-click Wi-Fi PC bridge auto-discovery (`start_tailscale_bridge.ps1`), live Tailnet peers, DERP relay ping & VitaFin auto-config | [platforms/vitascale/](platforms/vitascale/) |
 | **VitaProton (PS Vita)** | Native **ProtonVPN** client (`VPVN00001`) — `.conf` / `.ovpn` importer, Free/Plus/SecureCore directory, live IP/Geo check & taiHEN shield | [platforms/vitaproton/](platforms/vitaproton/) |
 | **Windows Native PC** | Native C / SDL2 / Cairo / mpv (`1080p`, 7 languages) | [platforms/pc-linux/](platforms/pc-linux/) |
 | **Linux Bootable ISO** | Debian 13 + KDE Plasma 6 live/installable `1080p` ISO (auto-fullscreen VitaFin + disk installer with EFI & user data partition) | [platforms/pc-linux/linux-iso/](platforms/pc-linux/linux-iso/) |

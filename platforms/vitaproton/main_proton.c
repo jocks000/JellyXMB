@@ -197,14 +197,35 @@ static void refresh_plugin_status(void) {
 static void sync_vitavpn_ini(void) {
     sceIoMkdir("ux0:data", 0777);
     sceIoMkdir(VPN_DIR, 0777);
+    char ts_ip[48] = "192.168.1.100", ts_port[12] = "1055", c_ip[48] = "192.168.1.100", c_port[12] = "1080";
+    char *old = read_text_file(VPN_CFG_PATH, NULL);
+    if (old) {
+        char *p = old;
+        while (*p) {
+            char *line = p;
+            while (*p && *p != '\n' && *p != '\r') p++;
+            if (*p) *p++ = '\0';
+            while (*p == '\n' || *p == '\r') p++;
+            char *eq = strchr(line, '=');
+            if (!eq) continue;
+            *eq = '\0';
+            if (strcmp(line, "ts_ip") == 0) snprintf(ts_ip, sizeof(ts_ip), "%.47s", eq + 1);
+            else if (strcmp(line, "ts_port") == 0) snprintf(ts_port, sizeof(ts_port), "%.11s", eq + 1);
+            else if (strcmp(line, "custom_ip") == 0) snprintf(c_ip, sizeof(c_ip), "%.47s", eq + 1);
+            else if (strcmp(line, "custom_port") == 0) snprintf(c_port, sizeof(c_port), "%.11s", eq + 1);
+        }
+        free(old);
+    }
     int plug_mode = (g_cfg.mode == 1) ? 1 : 0;
-    char out[768];
+    char out[1024];
     snprintf(out, sizeof(out),
-        "enabled=%d\nmode=%d\nbypass_lan=%d\nscope_vfin_only=0\n"
-        "server_ip=%s\nserver_port=%d\nusername=%s\npassword=%s\n"
-        "wg_pubkey=%s\nwg_address=%s\nprofile_name=ProtonVPN-%s\n",
+        "enabled=%d\nprovider=1\nmode=%d\nbypass_lan=%d\nscope_vfin_only=0\n"
+        "server_ip=%s\nserver_port=%d\nts_ip=%s\nts_port=%s\n"
+        "pv_ip=%s\npv_port=%d\npv_mode=%d\ncustom_ip=%s\ncustom_port=%s\n"
+        "username=%s\npassword=%s\nwg_pubkey=%s\nwg_address=%s\nprofile_name=ProtonVPN-%s\n",
         g_cfg.enabled, plug_mode, g_cfg.bypass_lan,
-        g_cfg.server_ip, g_cfg.server_port,
+        g_cfg.server_ip, g_cfg.server_port, ts_ip, ts_port,
+        g_cfg.server_ip, g_cfg.server_port, plug_mode, c_ip, c_port,
         g_cfg.username, g_cfg.password,
         g_cfg.wg_pubkey, g_cfg.wg_address,
         g_cfg.active_region[0] ? g_cfg.active_region : "Custom");
