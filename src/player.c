@@ -592,14 +592,20 @@ static bool hls_load_playlist(HlsStream *hls, const char *master_url) {
     free(mb.data);
     hls->total_ms = cum_ms;
 
-    if (init_rel && init_rel[0] && hls->seg_count > 0) {
+    bool need_init = (init_rel && init_rel[0] && hls->seg_count > 0);
+    if (need_init) {
         char *init_url = (char *)malloc(2048);
         if (init_url) {
             resolve_url(hls->origin, hls->base_url, init_rel, init_url, 2048);
-            HttpBuf ib;
-            if (http_get_mem(curl, init_url, hls->token, &ib, &code)) {
-                hls->init_buf  = ib.data;
-                hls->init_size = ib.size;
+            for (int attempt = 0; attempt < 4; attempt++) {
+                if (attempt > 0) sceKernelDelayThread(250000);
+                HttpBuf ib;
+                if (http_get_mem(curl, init_url, hls->token, &ib, &code)) {
+                    hls->init_buf  = ib.data;
+                    hls->init_size = ib.size;
+                    break;
+                }
+                hls->last_http_code = code;
             }
             free(init_url);
         }
@@ -607,6 +613,7 @@ static bool hls_load_playlist(HlsStream *hls, const char *master_url) {
     free(init_rel);
 
     curl_easy_cleanup(curl);
+    if (need_init && (!hls->init_buf || hls->init_size < 32)) return false;
     return (hls->seg_count > 0);
 }
 
@@ -667,33 +674,30 @@ static int hls_prefetch_thread(SceSize args, void *argp) {
             bool remuxed = false;
             if (hls->init_buf && hls->init_size > 0) {
                 remuxed = fmp4_remux_to_mp4(hls->init_buf, hls->init_size, seg_mb.data, seg_mb.size, &mp4_buf, &mp4_sz);
+                if (!remuxed || !mp4_buf || mp4_sz < 64) {
+                    ok = false;
+                    hls->last_http_code = -91;
+                }
+            } else if (seg_mb.size >= 8 && memcmp(seg_mb.data + 4, "styp", 4) == 0) {
+                ok = false;
+                hls->last_http_code = -92;
             }
 
-            SceUID fd = sceIoOpen(tmp_p, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777);
-            if (fd < 0) {
-                ok = false;
-            } else {
-                if (remuxed && mp4_buf && mp4_sz > 0) {
+            if (ok) {
+                SceUID fd = sceIoOpen(tmp_p, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777);
+                if (fd < 0) {
+                    ok = false;
+                } else {
+                    const uint8_t *src_buf = (remuxed && mp4_buf) ? mp4_buf : seg_mb.data;
+                    size_t src_sz = (remuxed && mp4_buf) ? mp4_sz : seg_mb.size;
                     size_t wr_off = 0;
-                    while (wr_off < mp4_sz) {
-                        size_t chunk = (mp4_sz - wr_off > 65536) ? 65536 : (mp4_sz - wr_off);
-                        if (sceIoWrite(fd, mp4_buf + wr_off, chunk) != (SceSSize)chunk) { ok = false; break; }
+                    while (wr_off < src_sz) {
+                        size_t chunk = (src_sz - wr_off > 65536) ? 65536 : (src_sz - wr_off);
+                        if (sceIoWrite(fd, src_buf + wr_off, chunk) != (SceSSize)chunk) { ok = false; break; }
                         wr_off += chunk;
                     }
-                } else {
-                    if (hls->init_buf && hls->init_size > 0) {
-                        if (sceIoWrite(fd, hls->init_buf, hls->init_size) != (SceSSize)hls->init_size) ok = false;
-                    }
-                    if (ok && seg_mb.data && seg_mb.size > 0) {
-                        size_t wr_off = 0;
-                        while (wr_off < seg_mb.size) {
-                            size_t chunk = (seg_mb.size - wr_off > 65536) ? 65536 : (seg_mb.size - wr_off);
-                            if (sceIoWrite(fd, seg_mb.data + wr_off, chunk) != (SceSSize)chunk) { ok = false; break; }
-                            wr_off += chunk;
-                        }
-                    }
+                    sceIoClose(fd);
                 }
-                sceIoClose(fd);
             }
             free(mp4_buf);
         }
