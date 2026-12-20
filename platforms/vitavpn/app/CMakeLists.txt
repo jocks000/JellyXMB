@@ -19,18 +19,15 @@ set(VITA_VERSION  "01.00")
 set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../..")
 
 set(CMAKE_C_STANDARD 11)
-set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -O2 -fno-tree-vectorize -ffunction-sections -fdata-sections -Wall -Wextra -Wno-unused-parameter")
-set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,--gc-sections")
+set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -O2 -fno-tree-vectorize -Wall -Wextra -Wno-unused-parameter")
 
 add_executable(${PROJECT_NAME}
   main_vpn.c
   "${ROOT_DIR}/third_party/qrcodegen/qrcodegen.c"
-  "${ROOT_DIR}/third_party/cjson/cJSON.c"
 )
 
 target_include_directories(${PROJECT_NAME} PRIVATE
   "${ROOT_DIR}/third_party/qrcodegen"
-  "${ROOT_DIR}/third_party/cjson"
 )
 
 target_link_libraries(${PROJECT_NAME}

@@ -70,21 +70,23 @@ static const char g_vpn_xml_snippet[] =
     "        <list_item id=\"id_vitavpn_p3\" title=\"Custom HTTP Proxy\" value=\"3\"/>\n"
     "        <list_item id=\"id_vitavpn_p4\" title=\"WireGuard (.conf)\" value=\"4\"/>\n"
     "      </list>\n"
+    "      <button id=\"id_vitavpn_phone_qr\" title=\"Configurer depuis mon telephone (QR)\" description=\"Sans fil complet : QR Code + detection auto du telephone\" icon=\"tex_spanner\"/>\n"
     "      <setting_list id=\"id_vitavpn_ts\" title=\"Parametres Tailscale\" icon=\"tex_spanner\">\n"
-    "        <button id=\"id_vitavpn_ts_oauth\" title=\"Connexion Google / GitHub / Apple\" description=\"Ouvre la connexion OAuth Tailscale (QR Code)\" icon=\"tex_spanner\"/>\n"
+    "        <button id=\"id_vitavpn_ts_oauth\" title=\"Connexion Google / GitHub / Apple (QR)\" description=\"Relie votre telephone ou PC Tailscale sans fil\" icon=\"tex_spanner\"/>\n"
     "        <text_field id=\"id_vitavpn_ts_user\" key=\"/CONFIG/VITAVPN/ts_user\" title=\"Compte Tailscale\" icon=\"tex_spanner\" max_length=\"60\"/>\n"
-    "        <text_field id=\"id_vitavpn_ts_ip\" key=\"/CONFIG/VITAVPN/ts_ip\" title=\"IP du Bridge PC Tailscale\" icon=\"tex_spanner\" max_length=\"45\"/>\n"
+    "        <text_field id=\"id_vitavpn_ts_ip\" key=\"/CONFIG/VITAVPN/ts_ip\" title=\"IP Passerelle (Telephone / PC)\" icon=\"tex_spanner\" max_length=\"45\"/>\n"
     "        <text_field id=\"id_vitavpn_ts_port\" key=\"/CONFIG/VITAVPN/ts_port\" title=\"Port Tailscale (defaut 1055)\" icon=\"tex_spanner\" keyboard_type=\"extended_numeral\" max_length=\"5\"/>\n"
     "      </setting_list>\n"
     "      <setting_list id=\"id_vitavpn_pv\" title=\"Parametres ProtonVPN\" icon=\"tex_spanner\">\n"
-    "        <text_field id=\"id_vitavpn_pv_ip\" key=\"/CONFIG/VITAVPN/pv_ip\" title=\"IP Passerelle ProtonVPN\" icon=\"tex_spanner\" max_length=\"45\"/>\n"
-    "        <text_field id=\"id_vitavpn_pv_port\" key=\"/CONFIG/VITAVPN/pv_port\" title=\"Port ProtonVPN (8888 / 1080)\" icon=\"tex_spanner\" keyboard_type=\"extended_numeral\" max_length=\"5\"/>\n"
+    "        <button id=\"id_vitavpn_pv_qr\" title=\"Connecter ProtonVPN via telephone (QR)\" description=\"Relie l'app ProtonVPN de votre telephone sans fil\" icon=\"tex_spanner\"/>\n"
+    "        <text_field id=\"id_vitavpn_pv_ip\" key=\"/CONFIG/VITAVPN/pv_ip\" title=\"IP Passerelle (Telephone / PC)\" icon=\"tex_spanner\" max_length=\"45\"/>\n"
+    "        <text_field id=\"id_vitavpn_pv_port\" key=\"/CONFIG/VITAVPN/pv_port\" title=\"Port ProtonVPN (1055 / 8888 / 8080)\" icon=\"tex_spanner\" keyboard_type=\"extended_numeral\" max_length=\"5\"/>\n"
     "        <list id=\"id_vitavpn_pv_mode\" key=\"/CONFIG/VITAVPN/pv_mode\" title=\"Protocole ProtonVPN\" icon=\"tex_spanner\">\n"
-    "          <list_item id=\"id_vitavpn_pm0\" title=\"SOCKS5\" value=\"0\"/>\n"
-    "          <list_item id=\"id_vitavpn_pm1\" title=\"HTTP CONNECT (Gluetun)\" value=\"1\"/>\n"
+    "          <list_item id=\"id_vitavpn_pm0\" title=\"SOCKS5 (VitaVPN-Phone)\" value=\"0\"/>\n"
+    "          <list_item id=\"id_vitavpn_pm1\" title=\"HTTP CONNECT (Every Proxy / Gluetun)\" value=\"1\"/>\n"
     "        </list>\n"
-    "        <text_field id=\"id_vitavpn_pv_u\" key=\"/CONFIG/VITAVPN/pv_user\" title=\"Identifiant Proton (optionnel)\" icon=\"tex_spanner\" max_length=\"60\"/>\n"
-    "        <text_field id=\"id_vitavpn_pv_p\" key=\"/CONFIG/VITAVPN/pv_pass\" title=\"Mot de passe Proton (optionnel)\" icon=\"tex_spanner\" max_length=\"60\"/>\n"
+    "        <text_field id=\"id_vitavpn_pv_u\" key=\"/CONFIG/VITAVPN/pv_user\" title=\"Identifiant (optionnel)\" icon=\"tex_spanner\" max_length=\"60\"/>\n"
+    "        <text_field id=\"id_vitavpn_pv_p\" key=\"/CONFIG/VITAVPN/pv_pass\" title=\"Mot de passe (optionnel)\" icon=\"tex_spanner\" max_length=\"60\"/>\n"
     "      </setting_list>\n"
     "      <setting_list id=\"id_vitavpn_adv\" title=\"Options avancees\" icon=\"tex_spanner\">\n"
     "        <toggle_switch id=\"id_vitavpn_lan\" key=\"/CONFIG/VITAVPN/bypass_lan\" title=\"Ignorer le reseau local (LAN)\" description=\"Garde le Wi-Fi local direct; passe Tailscale &amp; Internet par le VPN\" icon=\"tex_spanner\"/>\n"
@@ -165,13 +167,13 @@ static void cfg_defaults(void) {
     g_cfg.provider = 0;
     g_cfg.bypass_lan = 1;
     g_cfg.installed_vpns = 3;
-    scpy(g_cfg.ts_ip, sizeof(g_cfg.ts_ip), "192.168.1.100");
+    scpy(g_cfg.ts_ip, sizeof(g_cfg.ts_ip), "192.168.43.1");
     scpy(g_cfg.ts_port, sizeof(g_cfg.ts_port), "1055");
     scpy(g_cfg.ts_user, sizeof(g_cfg.ts_user), "(non connecte)");
-    scpy(g_cfg.pv_ip, sizeof(g_cfg.pv_ip), "192.168.1.100");
-    scpy(g_cfg.pv_port, sizeof(g_cfg.pv_port), "8888");
-    g_cfg.pv_mode = 1;
-    scpy(g_cfg.custom_ip, sizeof(g_cfg.custom_ip), "192.168.1.100");
+    scpy(g_cfg.pv_ip, sizeof(g_cfg.pv_ip), "192.168.43.1");
+    scpy(g_cfg.pv_port, sizeof(g_cfg.pv_port), "1055");
+    g_cfg.pv_mode = 0;
+    scpy(g_cfg.custom_ip, sizeof(g_cfg.custom_ip), "192.168.43.1");
     scpy(g_cfg.custom_port, sizeof(g_cfg.custom_port), "1080");
     sync_active_from_provider();
 }
@@ -240,12 +242,13 @@ static void cfg_save(void) {
 }
 
 static int on_button_event_patched(const char *id, int a2, void *a3) {
-    if (id && seq(id, "id_vitavpn_ts_oauth")) {
+    if (id && (seq(id, "id_vitavpn_phone_qr") || seq(id, "id_vitavpn_ts_oauth") || seq(id, "id_vitavpn_pv_qr"))) {
         sceIoMkdir("ux0:data", 0777);
         sceIoMkdir(VPN_DIR, 0777);
         SceUID fd = sceIoOpen(VPN_ACTION_PATH, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777);
         if (fd >= 0) {
-            sceIoWrite(fd, "ts_oauth", 8);
+            const char *act = seq(id, "id_vitavpn_pv_qr") ? "phone_pv" : "phone_ts";
+            sceIoWrite(fd, act, (SceSize)slen(act));
             sceIoClose(fd);
         }
         if (sceAppMgrLaunchAppByUri(0x20000, "psgm:play?titleid=VVPN00001") < 0) {

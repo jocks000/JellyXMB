@@ -7,6 +7,10 @@ platforms/android-tv/.gradle/
 platforms/android-tv/.kotlin/
 platforms/android-tv/app/build/
 platforms/android-tv/local.properties
+platforms/vitavpn/android-phone/.gradle/
+platforms/vitavpn/android-phone/.kotlin/
+platforms/vitavpn/android-phone/app/build/
+platforms/vitavpn/android-phone/local.properties
 **/__pycache__/
 *.o
 *.obj
