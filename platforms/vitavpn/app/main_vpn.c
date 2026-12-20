@@ -108,6 +108,7 @@ static volatile int  g_ts_state = 0;
 static volatile int  g_ts_cancel = 0;
 static volatile int  g_ts_running = 0;
 static volatile int  g_ts_sock = -1;
+static volatile int  g_ts_max_wait_iters = 0;
 static SceUID        g_ts_thid = -1;
 static char          g_ts_auth_url[160] = "";
 static char          g_ts_msg[180] = "Appuyez sur TRIANGLE pour connecter Tailscale (Google / GitHub / Apple)";
@@ -439,11 +440,15 @@ static void discover_stun_endpoint(char *out_ep, size_t out_sz) {
 
 static int vita_ts_read(void *ctx, uint8_t *buf, size_t len) {
     int s = *(int *)ctx;
+    int wait_iters = 0;
     while (!g_ts_cancel) {
         int r = sceNetRecv(s, buf, (unsigned int)len, 0);
         if (r > 0) return r;
         if (r == 0) return 0;
-        if (r == (int)SCE_NET_ERROR_EAGAIN || r == (int)SCE_NET_ERROR_ETIMEDOUT || r == (int)SCE_NET_ERROR_EINTR) continue;
+        if (r == (int)SCE_NET_ERROR_EAGAIN || r == (int)SCE_NET_ERROR_ETIMEDOUT || r == (int)SCE_NET_ERROR_EINTR) {
+            if (g_ts_max_wait_iters > 0 && ++wait_iters >= g_ts_max_wait_iters) return -1;
+            continue;
+        }
         return -1;
     }
     return -1;
@@ -634,6 +639,7 @@ static int ts_auth_thread(SceSize args, void *argp) {
     g_ts_running = 1;
     g_ts_state = 1;
     g_ts_qr_ready = 0;
+    g_ts_max_wait_iters = 20;
     g_ts_auth_url[0] = '\0';
     snprintf(g_ts_msg, sizeof(g_ts_msg), "Connexion chiffree Noise_IK vers controlplane.tailscale.com...");
 
@@ -755,7 +761,9 @@ static int ts_auth_thread(SceSize args, void *argp) {
         snprintf(jreq, sizeof(jreq),
             "{\"Version\":109,\"NodeKey\":\"nodekey:%s\",\"Followup\":\"%s\",\"Hostinfo\":{\"Hostname\":\"psvita\",\"OS\":\"psvita\",\"OSVersion\":\"3.65\"}}",
             node_hex, auth_url);
+        g_ts_max_wait_iters = 0;
         rl = ts_h2_post_json(nc, "unused", "/machine/register", jreq, resp_buf, 16384, &hst);
+        g_ts_max_wait_iters = 25;
         if (rl > 0 && hst == 200) {
             cJSON *rj = cJSON_Parse(resp_buf);
             if (rj) {
@@ -787,6 +795,7 @@ static int ts_auth_thread(SceSize args, void *argp) {
             "{\"Version\":109,\"NodeKey\":\"nodekey:%s\",\"DiscoKey\":\"discokey:%s\",\"Stream\":false,\"OmitPeers\":false,\"Compress\":\"\",\"ReadOnly\":false,\"Endpoints\":%s,\"Hostinfo\":{\"Hostname\":\"psvita\",\"OS\":\"psvita\",\"OSVersion\":\"3.65\",\"NetInfo\":{\"PreferredDERP\":18,\"UDP\":true,\"DERPLatency\":{\"18-v4\":0.05}}}}",
             node_hex, disco_hex, ep_json);
 
+        g_ts_max_wait_iters = 25;
         rl = ts_h2_post_json(nc, "unused", "/machine/map", mreq, resp_buf, 131072, &hst);
         int pcnt = (rl > 0 && hst == 200) ? parse_and_save_map_response(resp_buf, rl, mach_priv, node_priv) : -1;
         if (pcnt >= 0) {
@@ -797,7 +806,9 @@ static int ts_auth_thread(SceSize args, void *argp) {
             snprintf(mreq, sizeof(mreq),
                 "{\"Version\":109,\"NodeKey\":\"nodekey:%s\",\"DiscoKey\":\"discokey:%s\",\"Stream\":true,\"KeepAlive\":true,\"OmitPeers\":true,\"Compress\":\"\",\"ReadOnly\":false,\"Endpoints\":%s,\"Hostinfo\":{\"Hostname\":\"psvita\",\"OS\":\"psvita\",\"OSVersion\":\"3.65\",\"NetInfo\":{\"PreferredDERP\":%d,\"UDP\":true,\"DERPLatency\":{\"%d-v4\":0.05}}}}",
                 node_hex, disco_hex, ep_json, pref_derp, pref_derp);
+            g_ts_max_wait_iters = 4;
             ts_h2_post_map_stream(nc, "unused", "/machine/map", mreq, resp_buf, 16384, &hst);
+            g_ts_max_wait_iters = 25;
 
             g_ts_state = 3;
             g_err = false;
@@ -1416,6 +1427,17 @@ int main(void) {
                 if (pressed & SCE_CTRL_DOWN) g_ts_peer_sel = (g_ts_peer_sel + 1) % g_ts_peer_cnt;
             }
             if (pressed & SCE_CTRL_TRIANGLE) start_ts_auth_thread();
+            if ((pad.buttons & (SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER)) == (SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER) &&
+                (pressed & (SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER))) {
+                stop_ts_auth_thread();
+                sceIoRemove(VPN_TS_KEYS_PATH);
+                sceIoRemove(VPN_TS_PEERS_PATH);
+                g_ts_peer_cnt = 0;
+                g_cfg.ts_user[0] = '\0';
+                g_cfg.ts_self_ip[0] = '\0';
+                cfg_save();
+                start_ts_auth_thread();
+            }
             if (pressed & SCE_CTRL_SQUARE) test_ts_peer_handshake();
             if (pressed & SCE_CTRL_START) scePowerRequestColdReset();
             if (pressed & SCE_CTRL_CIRCLE) { stop_ts_auth_thread(); g_screen = 0; }
