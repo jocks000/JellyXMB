@@ -16,6 +16,7 @@
 #include <psp2/power.h>
 #include <psp2/rtc.h>
 #include <psp2/sysmodule.h>
+#include <malloc.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -75,10 +76,20 @@ typedef struct {
     bool       aborted;
 } FileWriteCtx;
 
+static bool av_handle_valid(SceAvPlayerHandle h) {
+    uint32_t u = (uint32_t)h;
+    if (u == 0) return false;
+    if ((u & 0xFF000000U) == 0x80000000U) return false;
+    return true;
+}
+
 static void *av_alloc(void *arg, uint32_t alignment, uint32_t size) {
     (void)arg;
-    if (alignment < 16) alignment = 16;
-    return aligned_alloc(alignment, (size + alignment - 1) & ~(alignment - 1));
+    uint32_t a = 16;
+    while (a < alignment && a < 0x10000U) a <<= 1;
+    if (size == 0) size = a;
+    size = (size + a - 1U) & ~(a - 1U);
+    return memalign(a, size);
 }
 
 static void av_dealloc(void *arg, void *ptr) {
@@ -89,13 +100,25 @@ static void av_dealloc(void *arg, void *ptr) {
 static void *av_gpu_alloc(void *arg, uint32_t alignment, uint32_t size) {
     (void)arg;
     (void)alignment;
-    uint32_t aligned = (size + 0x3FFFFU) & ~0x3FFFFU;
-    if (aligned < 0x40000U) aligned = 0x40000U;
-    SceUID memblock = sceKernelAllocMemBlock("AvGpu", SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, aligned, NULL);
+    uint32_t phy_sz = (size + 0xFFFFFU) & ~0xFFFFFU;
+    if (phy_sz < 0x100000U) phy_sz = 0x100000U;
+    SceUID memblock = sceKernelAllocMemBlock("AvPhy", SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_PHYCONT_NC_RW, phy_sz, NULL);
+    uint32_t map_sz = phy_sz;
+    if (memblock < 0) {
+        uint32_t cd_sz = (size + 0x3FFFFU) & ~0x3FFFFU;
+        if (cd_sz < 0x40000U) cd_sz = 0x40000U;
+        memblock = sceKernelAllocMemBlock("AvGpu", SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, cd_sz, NULL);
+        map_sz = cd_sz;
+    }
     void *base = NULL;
     if (memblock >= 0) {
         sceKernelGetMemBlockBase(memblock, &base);
-        sceGxmMapMemory(base, aligned, SCE_GXM_MEMORY_ATTRIB_READ | SCE_GXM_MEMORY_ATTRIB_WRITE);
+        if (base) {
+            if (sceGxmMapMemory(base, map_sz, SCE_GXM_MEMORY_ATTRIB_READ | SCE_GXM_MEMORY_ATTRIB_WRITE) < 0) {
+                sceKernelFreeMemBlock(memblock);
+                return NULL;
+            }
+        }
     }
     return base;
 }
@@ -792,7 +815,7 @@ static int av_audio_thread(SceSize args, void *argp) {
         bool got = false;
         int sr = cur_rate;
         sceKernelLockMutex(ctx->mutex, 1, NULL);
-        if (!ctx->paused && ctx->handle > 0 && sceAvPlayerIsActive(ctx->handle)) {
+        if (!ctx->paused && av_handle_valid(ctx->handle) && sceAvPlayerIsActive(ctx->handle)) {
             if (sceAvPlayerGetAudioData(ctx->handle, &frame) && frame.pData) {
                 memcpy(pcm_copy, frame.pData, sizeof(pcm_copy));
                 sr = (int)frame.details.audio.sampleRate;
@@ -1009,15 +1032,20 @@ bool player_play_movie(const JellyXMBAssets *assets, const JellyXMBConfig *cfg, 
         slot_path(sl, false, seg_file, sizeof(seg_file));
 
         SceAvPlayerHandle handle = sceAvPlayerInit(&init);
-        if (handle <= 0) {
+        if (!av_handle_valid(handle)) {
+            char emsg[96];
+            snprintf(emsg, sizeof(emsg), "Failed to initialize SceAvPlayer (0x%08X).", (unsigned int)handle);
             hls->locked_slot = -1;
-            show_player_error(assets, item->name, "Failed to initialize SceAvPlayer.");
+            show_player_error(assets, item->name, emsg);
             break;
         }
-        if (sceAvPlayerAddSource(handle, seg_file) < 0) {
+        int add_r = sceAvPlayerAddSource(handle, seg_file);
+        if (add_r < 0) {
+            char emsg[96];
+            snprintf(emsg, sizeof(emsg), "SceAvPlayer rejected MP4 segment (0x%08X).", (unsigned int)add_r);
             sceAvPlayerClose(handle);
             hls->locked_slot = -1;
-            show_player_error(assets, item->name, "SceAvPlayer rejected MP4 segment.");
+            show_player_error(assets, item->name, emsg);
             break;
         }
 
@@ -1080,7 +1108,7 @@ bool player_play_movie(const JellyXMBAssets *assets, const JellyXMBConfig *cfg, 
             bool active = (sceAvPlayerIsActive(handle) == SCE_TRUE);
             if (active) {
                 started = true;
-            } else if (started || ++startup_wait > 90) {
+            } else if (started || ++startup_wait > 240) {
                 break;
             }
 
