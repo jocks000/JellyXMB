@@ -1,10 +1,3 @@
-<#
-.SYNOPSIS
-    Compile VitaFin.vpk nativement sous Windows avec VitaSDK + CMake + Ninja.
-.EXAMPLE
-    .\build.ps1
-    .\build.ps1 -Clean
-#>
 param(
     [switch]$Clean,
     [string]$EnvRoot = "C:\Users\Public\VitaSDK-Env"

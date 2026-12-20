@@ -278,6 +278,7 @@ static void refresh_system_status(XmbState *xmb) {
     if (pct < 0 || pct > 100) pct = 100;
     xmb->battery_pct      = pct;
     xmb->battery_charging = (scePowerIsBatteryCharging() == SCE_TRUE);
+    snprintf(xmb->battery_str, sizeof(xmb->battery_str), xmb->battery_charging ? "%d%%+" : "%d%%", pct);
 }
 
 static void xmb_toast(XmbState *xmb, const char *msg) {
@@ -493,9 +494,7 @@ static void draw_battery_indicator(const XmbState *xmb, float x, float y) {
 
     vita2d_font *bfnt = xmb->assets->font_regular ? xmb->assets->font_regular : xmb->assets->font_light;
     if (bfnt) {
-        char pct_buf[16];
-        snprintf(pct_buf, sizeof(pct_buf), xmb->battery_charging ? "%d%%+" : "%d%%", xmb->battery_pct);
-        vita2d_font_draw_text(bfnt, (int)(x + bw + 8.0f), (int)(y + 13.0f), RGBA8(235, 244, 255, 228), 15, pct_buf);
+        vita2d_font_draw_text(bfnt, (int)(x + bw + 8.0f), (int)(y + 13.0f), RGBA8(235, 244, 255, 228), 15, xmb->battery_str);
     }
 }
 
@@ -737,7 +736,11 @@ void xmb_update_and_draw(XmbState *xmb) {
         vita2d_draw_rectangle(list_x - 42.0f, focus_y - 27.0f, 456.0f, 1.0f, RGBA8(255, 255, 255, (uint8_t)(52.0f + pulse * 30.0f)));
         vita2d_draw_rectangle(list_x - 42.0f, focus_y + 26.0f, 456.0f, 1.0f, RGBA8(255, 255, 255, (uint8_t)(38.0f + pulse * 22.0f)));
 
-        for (int i = 0; i < count; i++) {
+        int i_start = (int)floorf(xmb->item_scroll_y) - 3;
+        int i_end   = (int)ceilf(xmb->item_scroll_y) + 5;
+        if (i_start < 0) i_start = 0;
+        if (i_end >= count) i_end = count - 1;
+        for (int i = i_start; i <= i_end; i++) {
             float y = focus_y + ((float)i - xmb->item_scroll_y) * row_step;
             if (y < 176.0f || y > SCREEN_H - 52.0f) continue;
 

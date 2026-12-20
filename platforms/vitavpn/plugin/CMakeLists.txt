@@ -13,8 +13,8 @@ project(vitavpn C)
 include("${VITASDK}/share/vita.cmake" REQUIRED)
 
 set(CMAKE_C_STANDARD 11)
-set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -O2 -fno-tree-vectorize -Wall -Wextra -Wno-unused-parameter -fno-builtin")
-set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -nostdlib -Wl,--gc-sections")
+set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -O2 -fno-tree-vectorize -ffunction-sections -fdata-sections -Wall -Wextra -Wno-unused-parameter -fno-builtin")
+set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -nostdlib -Wl,--gc-sections -Wl,-u,module_start -Wl,-u,module_stop")
 
 add_executable(${PROJECT_NAME}
   vitavpn_plugin.c

@@ -70,6 +70,7 @@ typedef struct {
     int              dash_session_cnt;
 
     char             clock_str[32];
+    char             battery_str[16];
     int              battery_pct;
     bool             battery_charging;
     int              status_refresh;

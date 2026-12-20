@@ -65,7 +65,6 @@ target_link_libraries(${PROJECT_NAME}
 
 vita_create_self(${PROJECT_NAME}.self ${PROJECT_NAME} UNSAFE STRIPPED)
 
-set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../..")
 set(VPK_SFO "${CMAKE_CURRENT_BINARY_DIR}/param.sfo")
 set(VPK_OUT "${CMAKE_CURRENT_BINARY_DIR}/VitaVPN-Installer.vpk")
 
@@ -88,7 +87,7 @@ add_custom_command(
     -a "${CMAKE_CURRENT_SOURCE_DIR}/sce_sys/livearea/contents/startup.png=sce_sys/livearea/contents/startup.png"
     -a "${CMAKE_CURRENT_SOURCE_DIR}/sce_sys/livearea/contents/template.xml=sce_sys/livearea/contents/template.xml"
     "${VPK_OUT}"
-  DEPENDS "${VPK_SFO}" "${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}.self" "${CMAKE_CURRENT_SOURCE_DIR}/../plugin/build/vitavpn.suprx"
+  DEPENDS "${VPK_SFO}" "${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}.self" "${CMAKE_CURRENT_SOURCE_DIR}/../plugin/build/vitavpn.suprx" "${CMAKE_CURRENT_SOURCE_DIR}/../settings_plugin/build/vitavpn_settings.suprx"
   VERBATIM
 )
 

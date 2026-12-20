@@ -132,12 +132,14 @@ static int audio_thread_func(SceSize args, void *argp) {
 
     while (g_running) {
         bool any_active = false;
-        memset(mix_buf, 0, sizeof(mix_buf));
 
         sceKernelLockMutex(g_mutex, 1, NULL);
         for (int v = 0; v < AUDIO_MAX_VOICES; v++) {
             if (!g_voices[v].active) continue;
-            any_active = true;
+            if (!any_active) {
+                memset(mix_buf, 0, sizeof(mix_buf));
+                any_active = true;
+            }
             Voice *vc = &g_voices[v];
             uint32_t rem = vc->frames - vc->pos;
             uint32_t n = rem < AUDIO_SAMPLES_PER_BUF ? rem : AUDIO_SAMPLES_PER_BUF;
@@ -164,7 +166,7 @@ static int audio_thread_func(SceSize args, void *argp) {
         if (any_active) {
             sceAudioOutOutput(g_port, mix_buf);
         } else {
-            sceKernelDelayThread(12000);
+            sceKernelDelayThread(16000);
         }
     }
 

@@ -1,18 +1,10 @@
-<#
-.SYNOPSIS
-    Builds (if needed) and launches VitaFin.vpk in Vita3K.
-.EXAMPLE
-    .\run_vita3k.ps1
-    .\run_vita3k.ps1 -Rebuild
-    .\run_vita3k.ps1 -ServerUrl "http://192.168.1.100:8096" -Username "user" -Password "pass"
-#>
 param(
     [switch]$Rebuild,
     [string]$ServerUrl,
     [string]$Username,
     [string]$Password,
     [string]$Vita3KDir = "C:\Users\Public\VitaSDK-Env\tools\vita3k"
-)²
+)
 
 $ErrorActionPreference = "Stop"
 

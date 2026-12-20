@@ -11,6 +11,49 @@
 #define GRAD_TEX_W    8
 #define GRAD_TEX_H    256
 #define WAVE_SEGS     80
+#define SIN_LUT_BITS  8
+#define SIN_LUT_SIZE  (1 << SIN_LUT_BITS)
+#define SIN_LUT_MASK  (SIN_LUT_SIZE - 1)
+#define WRAP_CACHE_N  4
+#define WRAP_MAX_LN   6
+
+typedef struct {
+    vita2d_font *font;
+    unsigned int size;
+    int          max_w;
+    int          max_lines;
+    bool         centered;
+    uint32_t     hash;
+    size_t       len;
+    int          count;
+    char         lines[WRAP_MAX_LN][192];
+    int          draw_x[WRAP_MAX_LN];
+} WrapCacheEntry;
+
+static float           g_sin_lut[SIN_LUT_SIZE + 1];
+static float           g_wave_ds1[3], g_wave_dc1[3];
+static float           g_wave_ds2, g_wave_dc2;
+static WrapCacheEntry  g_wrap_cache[WRAP_CACHE_N];
+static int             g_wrap_next = 0;
+
+static float fast_sinf(float rad) {
+    float scaled = rad * (float)SIN_LUT_SIZE * (1.0f / 6.28318530718f);
+    int idx = (int)floorf(scaled);
+    float frac = scaled - (float)idx;
+    int i0 = idx & SIN_LUT_MASK;
+    return g_sin_lut[i0] + (g_sin_lut[i0 + 1] - g_sin_lut[i0]) * frac;
+}
+
+static uint32_t fnv1a_str(const char *s, size_t *out_len) {
+    uint32_t h = 2166136261u;
+    size_t n = 0;
+    while (s[n]) {
+        h ^= (uint8_t)s[n++];
+        h *= 16777619u;
+    }
+    *out_len = n;
+    return h;
+}
 
 typedef struct {
     float top_r, top_g, top_b;
@@ -141,6 +184,19 @@ void bg_init(int initial_theme_mode) {
     }
 
     if (g_bg_inited) return;
+    for (int i = 0; i <= SIN_LUT_SIZE; i++) {
+        g_sin_lut[i] = sinf((float)i * (6.28318530718f / (float)SIN_LUT_SIZE));
+    }
+    const float step_x = (float)SCREEN_W / (float)WAVE_SEGS;
+    for (int layer = 0; layer < 3; layer++) {
+        float freq = 0.0038f + layer * 0.0010f;
+        g_wave_ds1[layer] = sinf(freq * step_x);
+        g_wave_dc1[layer] = cosf(freq * step_x);
+    }
+    g_wave_ds2 = sinf(0.0021f * step_x);
+    g_wave_dc2 = cosf(0.0021f * step_x);
+    memset(g_wrap_cache, 0, sizeof(g_wrap_cache));
+    g_wrap_next = 0;
     g_wave_time = 0.0f;
     for (int i = 0; i < PARTICLE_MAX; i++) spawn_particle(&g_particles[i], true);
     g_bg_inited = true;
@@ -226,7 +282,6 @@ void bg_update_and_draw(const VitaFinAssets *assets, float dt, float brightness)
         if (!v_top || !v_bot) break;
 
         float amp      = 28.0f + layer * 13.0f;
-        float freq     = 0.0038f + layer * 0.0010f;
         float speed    = 0.60f + layer * 0.20f;
         float base_y   = 256.0f + layer * 26.0f;
         float top_fade = 8.0f + layer * 3.0f;
@@ -234,12 +289,12 @@ void bg_update_and_draw(const VitaFinAssets *assets, float dt, float brightness)
         uint32_t col_ridge = RGBA8(wr, wg, wb, (uint8_t)((38 - layer * 8) * brightness));
 
         float a1 = g_wave_time * speed + layer * 1.1f;
-        float s1 = sinf(a1), c1 = cosf(a1);
-        float ds1 = sinf(freq * step_x), dc1 = cosf(freq * step_x);
+        float s1 = fast_sinf(a1), c1 = fast_sinf(a1 + 1.5707963f);
+        float ds1 = g_wave_ds1[layer], dc1 = g_wave_dc1[layer];
 
         float a2 = -g_wave_time * 0.36f + layer * 0.7f;
-        float s2 = sinf(a2), c2 = cosf(a2);
-        float ds2 = sinf(0.0021f * step_x), dc2 = cosf(0.0021f * step_x);
+        float s2 = fast_sinf(a2), c2 = fast_sinf(a2 + 1.5707963f);
+        float ds2 = g_wave_ds2, dc2 = g_wave_dc2;
 
         for (int i = 0; i <= WAVE_SEGS; i++) {
             float x = (float)i * step_x;
@@ -287,7 +342,7 @@ void bg_update_and_draw(const VitaFinAssets *assets, float dt, float brightness)
     for (int i = 0; i < PARTICLE_MAX; i++) {
         XmbParticle *p = &g_particles[i];
         p->x += p->vx * dt;
-        p->y += (p->vy + sinf(g_wave_time * 0.9f + p->phase) * 5.0f) * dt;
+        p->y += (p->vy + fast_sinf(g_wave_time * 0.9f + p->phase) * 5.0f) * dt;
 
         if (p->x > SCREEN_W + 24.0f || p->y < -24.0f) {
             spawn_particle(p, false);
@@ -297,7 +352,7 @@ void bg_update_and_draw(const VitaFinAssets *assets, float dt, float brightness)
             }
         }
 
-        float twinkle = 0.52f + 0.48f * sinf(g_wave_time * p->pulse_speed + p->phase);
+        float twinkle = 0.52f + 0.48f * fast_sinf(g_wave_time * p->pulse_speed + p->phase);
         uint8_t a = (uint8_t)(p->base_alpha * twinkle * brightness * 255.0f);
         if (a < 4) continue;
 
@@ -334,45 +389,84 @@ void bg_draw_brand_logo(const VitaFinAssets *assets, float x, float y, float ico
 }
 
 void bg_draw_wrapped_text(vita2d_font *font, int x, int y, int max_w, int line_h, int max_lines, uint32_t color, unsigned int size, const char *text, bool centered) {
-    if (!font || !text || !text[0]) return;
+    if (!font || !text || !text[0] || max_lines <= 0) return;
+    if (max_lines > WRAP_MAX_LN) max_lines = WRAP_MAX_LN;
 
-    char line[256];
-    const char *p = text;
-    int drawn = 0;
+    size_t tlen = 0;
+    uint32_t thash = fnv1a_str(text, &tlen);
+    WrapCacheEntry *ce = NULL;
+    for (int i = 0; i < WRAP_CACHE_N; i++) {
+        WrapCacheEntry *e = &g_wrap_cache[i];
+        if (e->font == font && e->size == size && e->max_w == max_w &&
+            e->max_lines == max_lines && e->centered == centered &&
+            e->hash == thash && e->len == tlen) {
+            ce = e;
+            break;
+        }
+    }
 
-    while (*p && drawn < max_lines) {
-        while (*p == ' ' || *p == '\n' || *p == '\r') p++;
-        if (!*p) break;
+    if (!ce) {
+        ce = &g_wrap_cache[g_wrap_next];
+        g_wrap_next = (g_wrap_next + 1) % WRAP_CACHE_N;
+        ce->font      = font;
+        ce->size      = size;
+        ce->max_w     = max_w;
+        ce->max_lines = max_lines;
+        ce->centered  = centered;
+        ce->hash      = thash;
+        ce->len       = tlen;
+        ce->count     = 0;
 
-        size_t len = 0;
-        size_t last_space = 0;
-        const char *scan = p;
+        const char *p = text;
+        while (*p && ce->count < max_lines) {
+            while (*p == ' ' || *p == '\n' || *p == '\r') p++;
+            if (!*p) break;
 
-        while (*scan && *scan != '\n' && *scan != '\r' && len < sizeof(line) - 4) {
-            line[len] = *scan;
-            line[len + 1] = '\0';
-            if (*scan == ' ') last_space = len;
-            if (vita2d_font_text_width(font, size, line) > max_w) {
-                if (last_space > 0) len = last_space;
-                else if (len > 0)   len--;
-                break;
+            char *line = ce->lines[ce->count];
+            size_t cap = sizeof(ce->lines[0]) - 4;
+            size_t best_len = 0;
+            const char *scan = p;
+
+            while (*scan && *scan != '\n' && *scan != '\r') {
+                const char *word_end = scan;
+                while (*word_end && *word_end != ' ' && *word_end != '\n' && *word_end != '\r') word_end++;
+                size_t cand_len = (size_t)(word_end - p);
+                if (cand_len > cap) cand_len = cap;
+                memcpy(line, p, cand_len);
+                line[cand_len] = '\0';
+
+                if (vita2d_font_text_width(font, size, line) > max_w) {
+                    if (best_len > 0) break;
+                    size_t lo = 1, hi = cand_len;
+                    while (lo < hi) {
+                        size_t mid = (lo + hi + 1) >> 1;
+                        line[mid] = '\0';
+                        if (vita2d_font_text_width(font, size, line) <= max_w) lo = mid;
+                        else hi = mid - 1;
+                        line[mid] = p[mid];
+                    }
+                    best_len = lo;
+                    break;
+                }
+                best_len = cand_len;
+                if (cand_len == cap || !*word_end || *word_end == '\n' || *word_end == '\r') break;
+                scan = word_end + 1;
             }
-            len++;
-            scan++;
-        }
 
-        if (len == 0) break;
-        line[len] = '\0';
-        p += len;
-        if (drawn == max_lines - 1 && *p && len > 3) {
-            memcpy(line + len - 3, "...", 4);
+            if (best_len == 0) break;
+            memcpy(line, p, best_len);
+            line[best_len] = '\0';
+            p += best_len;
+            while (*p == ' ') p++;
+            if (ce->count == max_lines - 1 && *p && best_len > 3) {
+                memcpy(line + best_len - 3, "...", 4);
+            }
+            ce->draw_x[ce->count] = centered ? ((max_w - vita2d_font_text_width(font, size, line)) / 2) : 0;
+            ce->count++;
         }
+    }
 
-        int draw_x = x;
-        if (centered) {
-            draw_x = x + (max_w - vita2d_font_text_width(font, size, line)) / 2;
-        }
-        vita2d_font_draw_text(font, draw_x, y + drawn * line_h, color, size, line);
-        drawn++;
+    for (int i = 0; i < ce->count; i++) {
+        vita2d_font_draw_text(font, x + ce->draw_x[i], y + i * line_h, color, size, ce->lines[i]);
     }
 }
