@@ -12,12 +12,14 @@
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/sysmem.h>
 #include <psp2/kernel/threadmgr.h>
+#include <psp2/net/net.h>
 #include <psp2/power.h>
 #include <psp2/rtc.h>
 #include <psp2/sysmodule.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <vita2d.h>
 
 #define SCREEN_W      960
@@ -142,8 +144,293 @@ static size_t file_write_cb(void *ptr, size_t size, size_t nmemb, void *userdata
     return (size_t)wr;
 }
 
+static int pl_resolve_v4(const char *host, SceNetInAddr *out) {
+    if (sceNetInetPton(SCE_NET_AF_INET, host, out) == 1) return 0;
+    int rid = sceNetResolverCreate("pl_dns", NULL, 0);
+    if (rid < 0) return -1;
+    int r = sceNetResolverStartNtoa(rid, host, out, 0, 0, 0);
+    sceNetResolverDestroy(rid);
+    return (r >= 0) ? 0 : -1;
+}
+
+static bool pl_send_all(int sock, const uint8_t *buf, size_t len) {
+    size_t sent = 0;
+    while (sent < len) {
+        int r = sceNetSend(sock, buf + sent, (unsigned int)(len - sent), 0);
+        if (r <= 0) return false;
+        sent += (size_t)r;
+    }
+    return true;
+}
+
+static int pl_scenet_open_http(const char *url, const char *token, long *out_code, long *out_clen, bool *out_chunked,
+                               uint8_t *extra, size_t extra_cap, size_t *out_extra_len) {
+    if (out_code) *out_code = -1;
+    if (out_clen) *out_clen = -1;
+    if (out_chunked) *out_chunked = false;
+    if (out_extra_len) *out_extra_len = 0;
+    if (strncasecmp(url, "http://", 7) != 0) return -2;
+
+    const char *hp = url + 7;
+    const char *slash = strchr(hp, '/');
+    const char *req_path = slash ? slash : "/";
+    size_t hplen = slash ? (size_t)(slash - hp) : strlen(hp);
+    if (hplen == 0 || hplen >= 128) return -1;
+
+    char host[128];
+    int port = 80;
+    const char *col = NULL;
+    for (size_t i = 0; i < hplen; i++) {
+        if (hp[i] == ':') col = hp + i;
+    }
+    if (col) {
+        size_t hl = (size_t)(col - hp);
+        if (hl == 0 || hl >= sizeof(host)) return -1;
+        memcpy(host, hp, hl);
+        host[hl] = '\0';
+        port = atoi(col + 1);
+        if (port <= 0 || port > 65535) port = 80;
+    } else {
+        memcpy(host, hp, hplen);
+        host[hplen] = '\0';
+    }
+
+    SceNetInAddr ip;
+    if (pl_resolve_v4(host, &ip) < 0) return -1;
+
+    int sock = sceNetSocket("pl_http", SCE_NET_AF_INET, SCE_NET_SOCK_STREAM, 0);
+    if (sock < 0) return -1;
+
+    int rtmo = 15000000;
+    int stmo = 10000000;
+    sceNetSetsockopt(sock, SCE_NET_SOL_SOCKET, SCE_NET_SO_RCVTIMEO, &rtmo, sizeof(rtmo));
+    sceNetSetsockopt(sock, SCE_NET_SOL_SOCKET, SCE_NET_SO_SNDTIMEO, &stmo, sizeof(stmo));
+
+    SceNetSockaddrIn sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sin_len = sizeof(sa);
+    sa.sin_family = SCE_NET_AF_INET;
+    sa.sin_port = sceNetHtons((uint16_t)port);
+    sa.sin_addr = ip;
+
+    if (sceNetConnect(sock, (const SceNetSockaddr *)&sa, sizeof(sa)) < 0) {
+        sceNetSocketClose(sock);
+        return -1;
+    }
+
+    char *req = (char *)malloc(2560);
+    if (!req) {
+        sceNetSocketClose(sock);
+        return -1;
+    }
+    int rlen = snprintf(req, 2560,
+        "GET %s HTTP/1.1\r\n"
+        "Host: %s:%d\r\n"
+        "Accept: */*\r\n"
+        "Accept-Encoding: identity\r\n"
+        "Connection: close\r\n",
+        req_path, host, port);
+    if (token && token[0] && rlen > 0 && rlen < 2350) {
+        rlen += snprintf(req + rlen, (size_t)(2560 - rlen), "X-Emby-Token: %s\r\n", token);
+    }
+    if (rlen > 0 && rlen < 2550) {
+        rlen += snprintf(req + rlen, (size_t)(2560 - rlen), "\r\n");
+    }
+
+    bool ok_s = (rlen > 0) && pl_send_all(sock, (const uint8_t *)req, (size_t)rlen);
+    free(req);
+    if (!ok_s) {
+        sceNetSocketClose(sock);
+        return -1;
+    }
+
+    char hdr[4096];
+    size_t hlen = 0;
+    int hdr_end = -1;
+    while (hlen + 1 < sizeof(hdr)) {
+        int r = sceNetRecv(sock, hdr + hlen, (unsigned int)(sizeof(hdr) - 1 - hlen), 0);
+        if (r <= 0) break;
+        hlen += (size_t)r;
+        hdr[hlen] = '\0';
+        char *eoh = strstr(hdr, "\r\n\r\n");
+        if (eoh) {
+            hdr_end = (int)(eoh - hdr) + 4;
+            break;
+        }
+    }
+    if (hdr_end < 0) {
+        sceNetSocketClose(sock);
+        return -1;
+    }
+
+    long code = 0;
+    const char *sp = strchr(hdr, ' ');
+    if (sp) code = atol(sp + 1);
+    if (out_code) *out_code = code;
+
+    char *eoh_ptr = hdr + hdr_end - 4;
+    char *cl = strstr(hdr, "Content-Length:");
+    if (!cl) cl = strstr(hdr, "content-length:");
+    if (cl && cl < eoh_ptr && out_clen) *out_clen = atol(cl + 15);
+
+    char *te = strstr(hdr, "Transfer-Encoding:");
+    if (!te) te = strstr(hdr, "transfer-encoding:");
+    if (te && te < eoh_ptr) {
+        char *chk = strstr(te, "chunked");
+        if (chk && chk < eoh_ptr && out_chunked) *out_chunked = true;
+    }
+
+    size_t rem = hlen - (size_t)hdr_end;
+    if (rem > 0 && extra && extra_cap > 0) {
+        if (rem > extra_cap) rem = extra_cap;
+        memcpy(extra, hdr + hdr_end, rem);
+        if (out_extra_len) *out_extra_len = rem;
+    }
+    return sock;
+}
+
+typedef struct {
+    bool   active;
+    int    state;
+    size_t chunk_rem;
+    char   hex_buf[20];
+    size_t hex_len;
+    bool   done;
+} ChunkDec;
+
+typedef bool (*PlSinkFn)(const uint8_t *data, size_t len, void *ctx);
+
+static bool pl_chunk_feed(ChunkDec *cd, const uint8_t *in, size_t len, PlSinkFn sink, void *ctx) {
+    if (!cd->active) return sink(in, len, ctx);
+    size_t i = 0;
+    while (i < len && !cd->done) {
+        if (cd->state == 0) {
+            char c = (char)in[i++];
+            if (c == '\n') {
+                cd->hex_buf[cd->hex_len] = '\0';
+                cd->chunk_rem = (size_t)strtoul(cd->hex_buf, NULL, 16);
+                cd->hex_len = 0;
+                if (cd->chunk_rem == 0) cd->done = true;
+                else cd->state = 1;
+            } else if (c != '\r' && cd->hex_len + 1 < sizeof(cd->hex_buf)) {
+                cd->hex_buf[cd->hex_len++] = c;
+            }
+        } else if (cd->state == 1) {
+            size_t avail = len - i;
+            size_t take = avail < cd->chunk_rem ? avail : cd->chunk_rem;
+            if (take > 0) {
+                if (!sink(in + i, take, ctx)) return false;
+                i += take;
+                cd->chunk_rem -= take;
+            }
+            if (cd->chunk_rem == 0) cd->state = 2;
+        } else {
+            char c = (char)in[i++];
+            if (c == '\n') cd->state = 0;
+        }
+    }
+    return true;
+}
+
+static bool pl_mem_sink(const uint8_t *data, size_t len, void *ctx) {
+    return mem_write_cb((void *)data, 1, len, ctx) == len;
+}
+
+static bool pl_file_sink(const uint8_t *data, size_t len, void *ctx) {
+    return file_write_cb((void *)data, 1, len, ctx) == len;
+}
+
+static bool http_get_mem_scenet(const char *url, const char *token, HttpBuf *out, long *out_code) {
+    uint8_t extra[4096];
+    size_t extra_len = 0;
+    long code = 0, clen = -1;
+    bool chunked = false;
+    int sock = pl_scenet_open_http(url, token, &code, &clen, &chunked, extra, sizeof(extra), &extra_len);
+    if (sock < 0) {
+        if (out_code) *out_code = -1;
+        return false;
+    }
+    if (out_code) *out_code = code;
+    if (code < 200 || code >= 300) {
+        sceNetSocketClose(sock);
+        return false;
+    }
+
+    ChunkDec cd;
+    memset(&cd, 0, sizeof(cd));
+    cd.active = chunked;
+    size_t raw_got = 0;
+    bool ok = true;
+    if (extra_len > 0) {
+        size_t use = (clen >= 0 && (size_t)clen < extra_len) ? (size_t)clen : extra_len;
+        ok = pl_chunk_feed(&cd, extra, use, pl_mem_sink, out);
+        raw_got += use;
+    }
+    uint8_t tmp[4096];
+    while (ok && !cd.done) {
+        if (clen >= 0 && raw_got >= (size_t)clen) break;
+        int r = sceNetRecv(sock, tmp, sizeof(tmp), 0);
+        if (r <= 0) break;
+        size_t use = (size_t)r;
+        if (clen >= 0 && raw_got + use > (size_t)clen) use = (size_t)clen - raw_got;
+        ok = pl_chunk_feed(&cd, tmp, use, pl_mem_sink, out);
+        raw_got += use;
+    }
+    sceNetSocketClose(sock);
+    if (!ok || !out->data || out->size == 0) {
+        free(out->data);
+        out->data = NULL;
+        out->size = 0;
+        return false;
+    }
+    return true;
+}
+
+static bool http_get_file_scenet(const char *url, const char *token, FileWriteCtx *fw, long *out_code) {
+    uint8_t extra[4096];
+    size_t extra_len = 0;
+    long code = 0, clen = -1;
+    bool chunked = false;
+    int sock = pl_scenet_open_http(url, token, &code, &clen, &chunked, extra, sizeof(extra), &extra_len);
+    if (sock < 0) {
+        if (out_code) *out_code = -1;
+        return false;
+    }
+    if (out_code) *out_code = code;
+    if (code < 200 || code >= 300) {
+        sceNetSocketClose(sock);
+        return false;
+    }
+
+    ChunkDec cd;
+    memset(&cd, 0, sizeof(cd));
+    cd.active = chunked;
+    size_t raw_got = 0;
+    bool ok = true;
+    if (extra_len > 0) {
+        size_t use = (clen >= 0 && (size_t)clen < extra_len) ? (size_t)clen : extra_len;
+        ok = pl_chunk_feed(&cd, extra, use, pl_file_sink, fw);
+        raw_got += use;
+    }
+    uint8_t tmp[8192];
+    while (ok && !cd.done && !fw->aborted) {
+        if (clen >= 0 && raw_got >= (size_t)clen) break;
+        int r = sceNetRecv(sock, tmp, sizeof(tmp), 0);
+        if (r <= 0) break;
+        size_t use = (size_t)r;
+        if (clen >= 0 && raw_got + use > (size_t)clen) use = (size_t)clen - raw_got;
+        ok = pl_chunk_feed(&cd, tmp, use, pl_file_sink, fw);
+        raw_got += use;
+    }
+    sceNetSocketClose(sock);
+    return (ok && !fw->aborted && (clen < 0 || raw_got >= (size_t)clen));
+}
+
 static bool http_get_mem(CURL *curl, const char *url, const char *token, HttpBuf *out, long *out_code) {
     memset(out, 0, sizeof(*out));
+    if (strncasecmp(url, "http://", 7) == 0) {
+        return http_get_mem_scenet(url, token, out, out_code);
+    }
     curl_easy_reset(curl);
 
     struct curl_slist *hdrs = NULL;
@@ -424,29 +711,35 @@ static int hls_prefetch_thread(SceSize args, void *argp) {
 
         FileWriteCtx fw = { .fd = fd, .hls = hls, .target_seg = target, .aborted = false };
         if (ok) {
-            struct curl_slist *hdrs = NULL;
-            if (hls->token[0]) {
-                char th[128];
-                snprintf(th, sizeof(th), "X-Emby-Token: %s", hls->token);
-                hdrs = curl_slist_append(hdrs, th);
+            if (strncasecmp(seg_url, "http://", 7) == 0) {
+                long code = 0;
+                ok = http_get_file_scenet(seg_url, hls->token, &fw, &code);
+                hls->last_http_code = code;
+            } else {
+                struct curl_slist *hdrs = NULL;
+                if (hls->token[0]) {
+                    char th[128];
+                    snprintf(th, sizeof(th), "X-Emby-Token: %s", hls->token);
+                    hdrs = curl_slist_append(hdrs, th);
+                }
+                curl_easy_reset(curl);
+                curl_easy_setopt(curl, CURLOPT_URL, seg_url);
+                if (hdrs) curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hdrs);
+                curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, file_write_cb);
+                curl_easy_setopt(curl, CURLOPT_WRITEDATA, &fw);
+                curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
+                curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
+                curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+                curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
+                curl_easy_setopt(curl, CURLOPT_TIMEOUT, 45L);
+                curl_easy_setopt(curl, CURLOPT_TCP_KEEPALIVE, 1L);
+                CURLcode res = curl_easy_perform(curl);
+                long code = 0;
+                curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
+                if (hdrs) curl_slist_free_all(hdrs);
+                hls->last_http_code = (res == CURLE_OK) ? code : -(long)res;
+                if (res != CURLE_OK || code < 200 || code >= 300 || fw.aborted) ok = false;
             }
-            curl_easy_reset(curl);
-            curl_easy_setopt(curl, CURLOPT_URL, seg_url);
-            if (hdrs) curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hdrs);
-            curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, file_write_cb);
-            curl_easy_setopt(curl, CURLOPT_WRITEDATA, &fw);
-            curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
-            curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
-            curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-            curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
-            curl_easy_setopt(curl, CURLOPT_TIMEOUT, 45L);
-            curl_easy_setopt(curl, CURLOPT_TCP_KEEPALIVE, 1L);
-            CURLcode res = curl_easy_perform(curl);
-            long code = 0;
-            curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
-            if (hdrs) curl_slist_free_all(hdrs);
-            hls->last_http_code = (res == CURLE_OK) ? code : -(long)res;
-            if (res != CURLE_OK || code < 200 || code >= 300 || fw.aborted) ok = false;
         }
         free(seg_url);
 

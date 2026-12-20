@@ -9,10 +9,12 @@
 #include <psp2/ctrl.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
+#include <psp2/net/net.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #define SCREEN_W         960
 #define SCREEN_H         544
@@ -123,20 +125,165 @@ static size_t curl_audio_cb(void *ptr, size_t size, size_t nmemb, void *userdata
     return c->running ? total : 0;
 }
 
+static bool stream_audio_scenet(MusicCtx *c) {
+    if (strncasecmp(c->url, "http://", 7) != 0) return false;
+    const char *hp = c->url + 7;
+    const char *slash = strchr(hp, '/');
+    const char *req_path = slash ? slash : "/";
+    size_t hplen = slash ? (size_t)(slash - hp) : strlen(hp);
+    if (hplen == 0 || hplen >= 128) return true;
+
+    char host[128];
+    int port = 80;
+    const char *col = NULL;
+    for (size_t i = 0; i < hplen; i++) {
+        if (hp[i] == ':') col = hp + i;
+    }
+    if (col) {
+        size_t hl = (size_t)(col - hp);
+        if (hl == 0 || hl >= sizeof(host)) return true;
+        memcpy(host, hp, hl);
+        host[hl] = '\0';
+        port = atoi(col + 1);
+        if (port <= 0 || port > 65535) port = 80;
+    } else {
+        memcpy(host, hp, hplen);
+        host[hplen] = '\0';
+    }
+
+    SceNetInAddr ip;
+    if (sceNetInetPton(SCE_NET_AF_INET, host, &ip) != 1) {
+        int rid = sceNetResolverCreate("ms_dns", NULL, 0);
+        if (rid < 0) return true;
+        int rr = sceNetResolverStartNtoa(rid, host, &ip, 0, 0, 0);
+        sceNetResolverDestroy(rid);
+        if (rr < 0) return true;
+    }
+
+    int sock = sceNetSocket("ms_http", SCE_NET_AF_INET, SCE_NET_SOCK_STREAM, 0);
+    if (sock < 0) return true;
+    int tmo = 10000000;
+    sceNetSetsockopt(sock, SCE_NET_SOL_SOCKET, SCE_NET_SO_RCVTIMEO, &tmo, sizeof(tmo));
+    sceNetSetsockopt(sock, SCE_NET_SOL_SOCKET, SCE_NET_SO_SNDTIMEO, &tmo, sizeof(tmo));
+
+    SceNetSockaddrIn sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sin_len = sizeof(sa);
+    sa.sin_family = SCE_NET_AF_INET;
+    sa.sin_port = sceNetHtons((uint16_t)port);
+    sa.sin_addr = ip;
+
+    if (sceNetConnect(sock, (const SceNetSockaddr *)&sa, sizeof(sa)) < 0) {
+        sceNetSocketClose(sock);
+        return true;
+    }
+
+    char req[1024];
+    int rlen = snprintf(req, sizeof(req),
+        "GET %s HTTP/1.1\r\nHost: %s:%d\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",
+        req_path, host, port);
+    size_t sent = 0;
+    while (sent < (size_t)rlen) {
+        int r = sceNetSend(sock, req + sent, (unsigned int)((size_t)rlen - sent), 0);
+        if (r <= 0) { sceNetSocketClose(sock); return true; }
+        sent += (size_t)r;
+    }
+
+    char hdr[2048];
+    size_t hlen = 0;
+    int hdr_end = -1;
+    while (hlen + 1 < sizeof(hdr) && c->running) {
+        int r = sceNetRecv(sock, hdr + hlen, (unsigned int)(sizeof(hdr) - 1 - hlen), 0);
+        if (r <= 0) break;
+        hlen += (size_t)r;
+        hdr[hlen] = '\0';
+        char *eoh = strstr(hdr, "\r\n\r\n");
+        if (eoh) { hdr_end = (int)(eoh - hdr) + 4; break; }
+    }
+    if (hdr_end < 0) { sceNetSocketClose(sock); return true; }
+
+    bool chunked = false;
+    char *te = strstr(hdr, "Transfer-Encoding:");
+    if (!te) te = strstr(hdr, "transfer-encoding:");
+    if (te && te < hdr + hdr_end) {
+        char *chk = strstr(te, "chunked");
+        if (chk && chk < hdr + hdr_end) chunked = true;
+    }
+
+    int cstate = 0;
+    size_t crem = 0, chex_len = 0;
+    char chex[20];
+    bool cdone = false;
+
+    uint8_t tmp[4096];
+    const uint8_t *first_ptr = (const uint8_t *)(hdr + hdr_end);
+    size_t first_len = hlen - (size_t)hdr_end;
+    bool first = true;
+
+    while (c->running && !cdone) {
+        const uint8_t *buf;
+        size_t blen;
+        if (first) {
+            first = false;
+            buf = first_ptr;
+            blen = first_len;
+            if (blen == 0) continue;
+        } else {
+            int r = sceNetRecv(sock, tmp, sizeof(tmp), 0);
+            if (r <= 0) break;
+            buf = tmp;
+            blen = (size_t)r;
+        }
+        if (!chunked) {
+            if (curl_audio_cb((void *)buf, 1, blen, c) == 0) break;
+        } else {
+            size_t i = 0;
+            while (i < blen && !cdone && c->running) {
+                if (cstate == 0) {
+                    char ch = (char)buf[i++];
+                    if (ch == '\n') {
+                        chex[chex_len] = '\0';
+                        crem = (size_t)strtoul(chex, NULL, 16);
+                        chex_len = 0;
+                        if (crem == 0) cdone = true;
+                        else cstate = 1;
+                    } else if (ch != '\r' && chex_len + 1 < sizeof(chex)) {
+                        chex[chex_len++] = ch;
+                    }
+                } else if (cstate == 1) {
+                    size_t take = (blen - i) < crem ? (blen - i) : crem;
+                    if (take > 0) {
+                        if (curl_audio_cb((void *)(buf + i), 1, take, c) == 0) { cdone = true; break; }
+                        i += take;
+                        crem -= take;
+                    }
+                    if (crem == 0) cstate = 2;
+                } else {
+                    if ((char)buf[i++] == '\n') cstate = 0;
+                }
+            }
+        }
+    }
+    sceNetSocketClose(sock);
+    return true;
+}
+
 static int net_stream_thread(SceSize args, void *argp) {
     (void)args;
     MusicCtx *c = *(MusicCtx **)argp;
 
-    CURL *curl = curl_easy_init();
-    if (curl) {
-        curl_easy_setopt(curl, CURLOPT_URL, c->url);
-        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curl_audio_cb);
-        curl_easy_setopt(curl, CURLOPT_WRITEDATA, c);
-        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
-        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
-        curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 8L);
-        curl_easy_perform(curl);
-        curl_easy_cleanup(curl);
+    if (!stream_audio_scenet(c)) {
+        CURL *curl = curl_easy_init();
+        if (curl) {
+            curl_easy_setopt(curl, CURLOPT_URL, c->url);
+            curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curl_audio_cb);
+            curl_easy_setopt(curl, CURLOPT_WRITEDATA, c);
+            curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
+            curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
+            curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 8L);
+            curl_easy_perform(curl);
+            curl_easy_cleanup(curl);
+        }
     }
     c->stream_eof = true;
     return sceKernelExitDeleteThread(0);
