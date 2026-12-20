@@ -1,0 +1,100 @@
+#ifndef VITAFIN_I18N_H
+#define VITAFIN_I18N_H
+
+typedef enum {
+    LANG_FR = 0,
+    LANG_EN,
+    LANG_ES,
+    LANG_PT,
+    LANG_DE,
+    LANG_IT,
+    LANG_NL,
+    LANG_COUNT
+} VitaFinLang;
+
+typedef enum {
+    STR_APP_OFFLINE = 0,
+    STR_PRESS_X_CONTINUE,
+    STR_REC_TITLE_FIRST,
+    STR_REC_TITLE_EDIT,
+    STR_REC_SUBTITLE,
+    STR_REC_OPT_SERVER,
+    STR_REC_OPT_USER,
+    STR_REC_OPT_PASS,
+    STR_REC_OPT_LANG,
+    STR_REC_OPT_CONNECT,
+    STR_REC_OPT_OFFLINE,
+    STR_REC_EMPTY,
+    STR_REC_UNSET,
+    STR_REC_CONNECTING,
+    STR_REC_ERR_CONNECT,
+    STR_REC_ERR_AUTH,
+    STR_REC_HINT_CONFIRM,
+    STR_REC_HINT_BACK,
+    STR_IME_TITLE_SERVER,
+    STR_IME_TITLE_USER,
+    STR_IME_TITLE_PASS,
+    STR_CAT_SERVER,
+    STR_CAT_RESUME,
+    STR_CAT_MOVIES,
+    STR_CAT_TVSHOWS,
+    STR_CAT_MUSIC,
+    STR_CAT_SETTINGS,
+    STR_SRV_CONNECT,
+    STR_SRV_CONNECT_OV,
+    STR_SRV_RECOVERY,
+    STR_SRV_RECOVERY_SUB,
+    STR_SRV_RECOVERY_OV,
+    STR_SRV_USER_FMT,
+    STR_SRV_TOKEN_OK,
+    STR_SRV_TOKEN_NONE,
+    STR_SRV_CONFIG_OV,
+    STR_SRV_QUIT,
+    STR_SRV_QUIT_SUB,
+    STR_SET_LANG_FMT,
+    STR_SET_LANG_SUB,
+    STR_SET_THEME_FMT,
+    STR_SET_THEME_SUB,
+    STR_SET_SOUNDS_FMT,
+    STR_SET_SOUNDS_SUB,
+    STR_SET_DP_FMT,
+    STR_SET_DP_SUB,
+    STR_SET_BITRATE_FMT,
+    STR_SET_BITRATE_SUB,
+    STR_ON,
+    STR_OFF,
+    STR_YES,
+    STR_NO,
+    STR_MUSIC_DEMO_TITLE,
+    STR_MUSIC_DEMO_SUB,
+    STR_MUSIC_DEMO_OV,
+    STR_VIS_GAIA,
+    STR_VIS_CANYON,
+    STR_VIS_CLASSIC,
+    STR_MUSIC_CONTROLS,
+    STR_MUSIC_CONNECTING,
+    STR_XMB_NO_ITEMS,
+    STR_XMB_CONNECT_FIRST,
+    STR_XMB_EMPTY_FOLDER,
+    STR_XMB_UNREACHABLE_FMT,
+    STR_XMB_AUTH_FAILED,
+    STR_XMB_CONNECTED_FMT,
+    STR_HINT_SELECT,
+    STR_HINT_REFRESH,
+    STR_PLAYER_BUFFERING,
+    STR_PLAYER_DIRECT_PLAY,
+    STR_PLAYER_TRANSCODE,
+    STR_PLAYER_CONTROLS,
+    STR_COUNT
+} StrId;
+
+VitaFinLang i18n_detect_system_lang(void);
+VitaFinLang i18n_lang_from_code(const char *code);
+const char *i18n_lang_to_code(VitaFinLang lang);
+const char *i18n_lang_display_name(VitaFinLang lang);
+void        i18n_set_lang(VitaFinLang lang);
+VitaFinLang i18n_get_lang(void);
+const char *i18n_str(StrId id);
+const char *i18n_theme_name(int theme_mode);
+
+#endif
