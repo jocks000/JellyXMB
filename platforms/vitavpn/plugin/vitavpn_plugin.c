@@ -100,6 +100,7 @@ static int          g_tcp_socks[MAX_TRACKED_SOCKS];
 static VpnPluginCfg g_cfg;
 static uint64_t     g_last_cfg_us = 0;
 static uint32_t     g_tunnel_cnt  = 0;
+static volatile int g_in_hook     = 0;
 
 static uint8_t      g_ts_node_priv[32];
 static uint32_t     g_ts_self_ip  = 0;
@@ -826,52 +827,63 @@ static void track_tcp_del(int s) {
 
 static int hook_sceNetSocket(const char *name, int domain, int type, int protocol) {
     int s = TAI_CONTINUE(int, g_ref_socket, name, domain, type, protocol);
-    if (s >= 0 && domain == SCE_NET_AF_INET && type == SCE_NET_SOCK_STREAM) track_tcp_add(s);
+    if (!g_in_hook && s >= 0 && domain == SCE_NET_AF_INET && type == SCE_NET_SOCK_STREAM) track_tcp_add(s);
     return s;
 }
 
 static int hook_sceNetSend(int s, const void *msg, unsigned int len, int flags) {
+    if (g_in_hook) return TAI_CONTINUE(int, g_ref_send, s, msg, len, flags);
     WgTcpConn *c = wg_find_conn(s);
     if (!c) return TAI_CONTINUE(int, g_ref_send, s, msg, len, flags);
     if (c->closed) return -1;
+    g_in_hook = 1;
     const uint8_t *p = (const uint8_t *)msg;
     size_t sent = 0;
     while (sent < len) {
         size_t chunk = (len - sent > 1200) ? 1200 : (len - sent);
-        if (wg_send_tcp(c, TCP_PSH | TCP_ACK, p + sent, chunk) < 0) return -1;
+        if (wg_send_tcp(c, TCP_PSH | TCP_ACK, p + sent, chunk) < 0) { g_in_hook = 0; return -1; }
         c->seq += (uint32_t)chunk;
         sent += chunk;
     }
+    g_in_hook = 0;
     return (int)sent;
 }
 
 static int hook_sceNetRecv(int s, void *buf, unsigned int len, int flags) {
+    if (g_in_hook) return TAI_CONTINUE(int, g_ref_recv, s, buf, len, flags);
     WgTcpConn *c = wg_find_conn(s);
     if (!c) return TAI_CONTINUE(int, g_ref_recv, s, buf, len, flags);
     size_t got = wg_rx_pop(c, (uint8_t *)buf, len);
     if (got > 0) return (int)got;
     if (c->closed) return 0;
+    g_in_hook = 1;
     for (int tries = 0; tries < 24; tries++) {
         int r = wg_pump_one(c, NULL, NULL);
         got = wg_rx_pop(c, (uint8_t *)buf, len);
-        if (got > 0) return (int)got;
-        if (c->closed) return 0;
+        if (got > 0) { g_in_hook = 0; return (int)got; }
+        if (c->closed) { g_in_hook = 0; return 0; }
         if (r < 0) break;
     }
+    g_in_hook = 0;
     return -1;
 }
 
 static int hook_sceNetSocketClose(int s) {
-    WgTcpConn *c = wg_find_conn(s);
-    if (c) {
-        if (!c->closed) wg_send_tcp(c, TCP_FIN | TCP_ACK, NULL, 0);
-        c->in_use = 0;
+    if (!g_in_hook) {
+        WgTcpConn *c = wg_find_conn(s);
+        if (c) {
+            g_in_hook = 1;
+            if (!c->closed) wg_send_tcp(c, TCP_FIN | TCP_ACK, NULL, 0);
+            c->in_use = 0;
+            g_in_hook = 0;
+        }
+        track_tcp_del(s);
     }
-    track_tcp_del(s);
     return TAI_CONTINUE(int, g_ref_close, s);
 }
 
 static int hook_sceNetConnect(int s, const SceNetSockaddr *addr, unsigned int addrlen) {
+    if (g_in_hook) return TAI_CONTINUE(int, g_ref_connect, s, addr, addrlen);
     cfg_reload();
     if (!g_cfg.enabled || !addr || addrlen < sizeof(SceNetSockaddrIn)) {
         return TAI_CONTINUE(int, g_ref_connect, s, addr, addrlen);
@@ -897,7 +909,10 @@ static int hook_sceNetConnect(int s, const SceNetSockaddr *addr, unsigned int ad
             if (a == 100 && b >= 64 && b <= 127) log_err_code("VF-4008");
             return TAI_CONTINUE(int, g_ref_connect, s, addr, addrlen);
         }
-        return ts_tcp_connect(s, dst->sin_addr.s_addr, dst->sin_port, peer);
+        g_in_hook = 1;
+        int tr = ts_tcp_connect(s, dst->sin_addr.s_addr, dst->sin_port, peer);
+        g_in_hook = 0;
+        return tr;
     }
 
     if (g_cfg.proxy_ip_be == 0 || g_cfg.proxy_port == 0 || is_bypass_ip(dst->sin_addr.s_addr)) {
@@ -905,7 +920,10 @@ static int hook_sceNetConnect(int s, const SceNetSockaddr *addr, unsigned int ad
     }
 
     if (g_cfg.mode == 2) {
-        return wg_tcp_connect(s, dst->sin_addr.s_addr, dst->sin_port);
+        g_in_hook = 1;
+        int wr = wg_tcp_connect(s, dst->sin_addr.s_addr, dst->sin_port);
+        g_in_hook = 0;
+        return wr;
     }
 
     SceNetSockaddrIn proxy_addr;
@@ -930,24 +948,25 @@ static int hook_sceNetConnect(int s, const SceNetSockaddr *addr, unsigned int ad
 }
 
 static void install_net_hooks(void) {
-    if (g_hook_connect >= 0) return;
-    g_hook_socket  = taiHookFunctionExport(&g_ref_socket,  "SceNet", SCENET_LIB_NID, SCENET_SOCKET_NID,  hook_sceNetSocket);
-    g_hook_connect = taiHookFunctionExport(&g_ref_connect, "SceNet", SCENET_LIB_NID, SCENET_CONNECT_NID, hook_sceNetConnect);
-    g_hook_send    = taiHookFunctionExport(&g_ref_send,    "SceNet", SCENET_LIB_NID, SCENET_SEND_NID,    hook_sceNetSend);
-    g_hook_recv    = taiHookFunctionExport(&g_ref_recv,    "SceNet", SCENET_LIB_NID, SCENET_RECV_NID,    hook_sceNetRecv);
-    g_hook_close   = taiHookFunctionExport(&g_ref_close,   "SceNet", SCENET_LIB_NID, SCENET_CLOSE_NID,   hook_sceNetSocketClose);
-    if (g_hook_connect < 0) {
-        g_hook_socket  = taiHookFunctionImport(&g_ref_socket,  TAI_MAIN_MODULE, SCENET_LIB_NID, SCENET_SOCKET_NID,  hook_sceNetSocket);
-        g_hook_connect = taiHookFunctionImport(&g_ref_connect, TAI_MAIN_MODULE, SCENET_LIB_NID, SCENET_CONNECT_NID, hook_sceNetConnect);
-        g_hook_send    = taiHookFunctionImport(&g_ref_send,    TAI_MAIN_MODULE, SCENET_LIB_NID, SCENET_SEND_NID,    hook_sceNetSend);
-        g_hook_recv    = taiHookFunctionImport(&g_ref_recv,    TAI_MAIN_MODULE, SCENET_LIB_NID, SCENET_RECV_NID,    hook_sceNetRecv);
-        g_hook_close   = taiHookFunctionImport(&g_ref_close,   TAI_MAIN_MODULE, SCENET_LIB_NID, SCENET_CLOSE_NID,   hook_sceNetSocketClose);
-    }
+    if (g_hook_socket < 0)  g_hook_socket  = taiHookFunctionImport(&g_ref_socket,  TAI_MAIN_MODULE, SCENET_LIB_NID, SCENET_SOCKET_NID,  hook_sceNetSocket);
+    if (g_hook_connect < 0) g_hook_connect = taiHookFunctionImport(&g_ref_connect, TAI_MAIN_MODULE, SCENET_LIB_NID, SCENET_CONNECT_NID, hook_sceNetConnect);
+    if (g_hook_send < 0)    g_hook_send    = taiHookFunctionImport(&g_ref_send,    TAI_MAIN_MODULE, SCENET_LIB_NID, SCENET_SEND_NID,    hook_sceNetSend);
+    if (g_hook_recv < 0)    g_hook_recv    = taiHookFunctionImport(&g_ref_recv,    TAI_MAIN_MODULE, SCENET_LIB_NID, SCENET_RECV_NID,    hook_sceNetRecv);
+    if (g_hook_close < 0)   g_hook_close   = taiHookFunctionImport(&g_ref_close,   TAI_MAIN_MODULE, SCENET_LIB_NID, SCENET_CLOSE_NID,   hook_sceNetSocketClose);
+}
+
+static void release_net_hooks(void) {
+    if (g_hook_connect >= 0) { taiHookRelease(g_hook_connect, g_ref_connect); g_hook_connect = -1; }
+    if (g_hook_send    >= 0) { taiHookRelease(g_hook_send,    g_ref_send);    g_hook_send = -1; }
+    if (g_hook_recv    >= 0) { taiHookRelease(g_hook_recv,    g_ref_recv);    g_hook_recv = -1; }
+    if (g_hook_socket  >= 0) { taiHookRelease(g_hook_socket,  g_ref_socket);  g_hook_socket = -1; }
+    if (g_hook_close   >= 0) { taiHookRelease(g_hook_close,   g_ref_close);   g_hook_close = -1; }
 }
 
 static int hook_sceSysmoduleLoadModule(SceSysmoduleModuleId id) {
     int r = TAI_CONTINUE(int, g_ref_sysmod, id);
     if (r >= 0 && id == SCE_SYSMODULE_NET) {
+        release_net_hooks();
         install_net_hooks();
     }
     return r;

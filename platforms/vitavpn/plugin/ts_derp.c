@@ -172,6 +172,10 @@ static int tls_write_record(TsTls13 *t, uint8_t inner_type, const uint8_t *data,
     return 0;
 }
 
+static uint8_t g_tls_ct[16640];
+static uint8_t g_tls_rec[16384];
+static uint8_t g_tls_hbuf[16384];
+
 static int tls_read_record(TsTls13 *t, uint8_t *out_type, uint8_t *out_buf, size_t out_cap) {
     for (int iter = 0; iter < 16; iter++) {
         uint8_t hdr[5];
@@ -190,18 +194,17 @@ static int tls_read_record(TsTls13 *t, uint8_t *out_type, uint8_t *out_buf, size
             return (int)rlen;
         }
         if (rtype != 23 || rlen < 17) return -5;
-        uint8_t ct[16640];
-        if (rlen > sizeof(ct) || raw_rd(t, ct, rlen) < 0) return -6;
+        if (rlen > sizeof(g_tls_ct) || raw_rd(t, g_tls_ct, rlen) < 0) return -6;
         uint8_t nonce[12];
         make_tls_nonce(nonce, t->s_iv, t->s_seq++);
-        int plen = wg_aead_decrypt_n12(ct, ct, rlen, hdr, 5, t->s_key, nonce);
+        int plen = wg_aead_decrypt_n12(g_tls_ct, g_tls_ct, rlen, hdr, 5, t->s_key, nonce);
         if (plen < 1) return -7;
-        while (plen > 0 && ct[plen - 1] == 0) plen--;
+        while (plen > 0 && g_tls_ct[plen - 1] == 0) plen--;
         if (plen < 1) return -8;
-        *out_type = ct[plen - 1];
+        *out_type = g_tls_ct[plen - 1];
         size_t dlen = (size_t)(plen - 1);
         if (dlen > out_cap) return -9;
-        dcpy(out_buf, ct, dlen);
+        dcpy(out_buf, g_tls_ct, dlen);
         return (int)dlen;
     }
     return -10;
@@ -255,33 +258,32 @@ int ts_tls13_handshake(TsTls13 *t, ts_read_fn rd, ts_write_fn wr, void *io_ctx,
     if (raw_wr(t, rhdr, 5) < 0 || raw_wr(t, ch, p) < 0) return -1;
 
     uint8_t rtype = 0;
-    uint8_t rec[16384];
-    int rl = tls_read_record(t, &rtype, rec, sizeof(rec));
-    if (rl < 44 || rtype != 22 || rec[0] != 2) return -2;
-    uint32_t sh_len = l24_be(rec + 1);
+    int rl = tls_read_record(t, &rtype, g_tls_rec, sizeof(g_tls_rec));
+    if (rl < 44 || rtype != 22 || g_tls_rec[0] != 2) return -2;
+    uint32_t sh_len = l24_be(g_tls_rec + 1);
     if (sh_len + 4 > (uint32_t)rl) return -3;
-    sha256_update(&tr, rec, sh_len + 4);
+    sha256_update(&tr, g_tls_rec, sh_len + 4);
 
     size_t sp = 4 + 2 + 32;
     if (sp >= sh_len + 4) return -4;
-    uint8_t sid_l = rec[sp++];
+    uint8_t sid_l = g_tls_rec[sp++];
     sp += sid_l;
     if (sp + 5 > sh_len + 4) return -5;
-    uint16_t cs = l16_be(rec + sp); sp += 3;
+    uint16_t cs = l16_be(g_tls_rec + sp); sp += 3;
     if (cs != 0x1303u) return -6;
-    uint16_t exts_len = l16_be(rec + sp); sp += 2;
+    uint16_t exts_len = l16_be(g_tls_rec + sp); sp += 2;
     size_t exts_end = sp + exts_len;
     if (exts_end > sh_len + 4) return -7;
 
     uint8_t srv_pub[32];
     int got_ks = 0;
     while (sp + 4 <= exts_end) {
-        uint16_t et = l16_be(rec + sp);
-        uint16_t el = l16_be(rec + sp + 2);
+        uint16_t et = l16_be(g_tls_rec + sp);
+        uint16_t el = l16_be(g_tls_rec + sp + 2);
         sp += 4;
         if (sp + el > exts_end) break;
-        if (et == 0x0033u && el >= 36 && l16_be(rec + sp) == 0x001Du && l16_be(rec + sp + 2) == 32) {
-            dcpy(srv_pub, rec + sp + 4, 32);
+        if (et == 0x0033u && el >= 36 && l16_be(g_tls_rec + sp) == 0x001Du && l16_be(g_tls_rec + sp + 2) == 32) {
+            dcpy(srv_pub, g_tls_rec + sp + 4, 32);
             got_ks = 1;
         }
         sp += el;
@@ -307,29 +309,28 @@ int ts_tls13_handshake(TsTls13 *t, ts_read_fn rd, ts_write_fn wr, void *io_ctx,
     hkdf_expand_label(t->s_iv,  12, s_hs_tr, "iv",  NULL, 0);
     t->c_seq = 0; t->s_seq = 0; t->encrypted = 1;
 
-    uint8_t hbuf[16384];
     size_t hlen = 0;
     int got_sfin = 0;
     for (int iter = 0; iter < 32 && !got_sfin; iter++) {
-        rl = tls_read_record(t, &rtype, rec, sizeof(rec));
+        rl = tls_read_record(t, &rtype, g_tls_rec, sizeof(g_tls_rec));
         if (rl < 0) return -9;
         if (rtype == 21) return -10;
         if (rtype != 22) continue;
-        if (hlen + (size_t)rl > sizeof(hbuf)) return -11;
-        dcpy(hbuf + hlen, rec, (size_t)rl);
+        if (hlen + (size_t)rl > sizeof(g_tls_hbuf)) return -11;
+        dcpy(g_tls_hbuf + hlen, g_tls_rec, (size_t)rl);
         hlen += (size_t)rl;
         size_t off = 0;
         while (off + 4 <= hlen) {
-            uint8_t mtype = hbuf[off];
-            uint32_t mlen = l24_be(hbuf + off + 1);
+            uint8_t mtype = g_tls_hbuf[off];
+            uint32_t mlen = l24_be(g_tls_hbuf + off + 1);
             if (off + 4 + mlen > hlen) break;
-            sha256_update(&tr, hbuf + off, 4 + mlen);
+            sha256_update(&tr, g_tls_hbuf + off, 4 + mlen);
             if (mtype == 20) got_sfin = 1;
             off += 4 + mlen;
         }
         if (off > 0) {
             size_t rem = hlen - off;
-            for (size_t i = 0; i < rem; i++) hbuf[i] = hbuf[off + i];
+            for (size_t i = 0; i < rem; i++) g_tls_hbuf[i] = g_tls_hbuf[off + i];
             hlen = rem;
         }
     }
@@ -374,23 +375,22 @@ int ts_tls13_read_exact(TsTls13 *t, uint8_t *out, size_t len) {
             continue;
         }
         uint8_t rtype = 0;
-        uint8_t rec[4096];
-        int rl = tls_read_record(t, &rtype, rec, sizeof(rec));
+        int rl = tls_read_record(t, &rtype, g_tls_rec, 4096);
         if (rl < 0) return -1;
         if (rtype == 22) continue;
         if (rtype == 21) return -2;
         if (rtype != 23 || rl == 0) continue;
         if ((size_t)rl <= sizeof(t->rx_buf)) {
-            dcpy(t->rx_buf, rec, (size_t)rl);
+            dcpy(t->rx_buf, g_tls_rec, (size_t)rl);
             t->rx_off = 0;
             t->rx_len = (size_t)rl;
         } else {
             size_t take = (len - got < (size_t)rl) ? (len - got) : (size_t)rl;
-            dcpy(out + got, rec, take);
+            dcpy(out + got, g_tls_rec, take);
             got += take;
             size_t rem = (size_t)rl - take;
             if (rem > sizeof(t->rx_buf)) rem = sizeof(t->rx_buf);
-            dcpy(t->rx_buf, rec + take, rem);
+            dcpy(t->rx_buf, g_tls_rec + take, rem);
             t->rx_off = 0;
             t->rx_len = rem;
         }
