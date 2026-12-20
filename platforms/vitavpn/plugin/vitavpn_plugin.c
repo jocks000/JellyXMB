@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include "wg_core.h"
+#include "ts_derp.h"
 
 #define SCENET_LIB_NID       0x6BF8B2A2u
 #define SCENET_SOCKET_NID    0xF084FCE3u
@@ -73,7 +74,10 @@ typedef struct {
     uint16_t ep1_port;
     uint32_t ep2_ip;
     uint16_t ep2_port;
+    int      derp_id;
     int      is_exit;
+    uint32_t derp_ip;
+    char     derp_host[40];
 } TsPeer;
 
 static SceUID g_hook_socket  = -1;
@@ -100,6 +104,9 @@ static int          g_ts_peer_cnt = 0;
 
 static WgSession    g_wg;
 static int          g_wg_udp      = -1;
+static int          g_wg_via_derp = 0;
+static int          g_derp_sock   = -1;
+static TsDerpConn   g_derp;
 static uint64_t     g_wg_hs_us    = 0;
 static uint32_t     g_wg_ep_ip    = 0;
 static uint16_t     g_wg_ep_port  = 0;
@@ -107,6 +114,9 @@ static uint32_t     g_wg_local_ip = 0;
 static uint8_t      g_wg_peer_pub[32];
 static uint16_t     g_wg_next_port = 41000;
 static WgTcpConn    g_wg_conns[MAX_WG_CONNS];
+
+void *memcpy(void *dst, const void *src, size_t n) { return sceClibMemcpy(dst, src, n); }
+void *memset(void *dst, int c, size_t n) { return sceClibMemset(dst, c, n); }
 
 static void zmem(void *p, size_t n) {
     uint8_t *b = (uint8_t *)p;
@@ -193,6 +203,15 @@ static void parse_ip_port(const char *s, uint32_t *ip_be, uint16_t *port) {
     }
 }
 
+static void fill_default_derp(int derp_id, uint32_t *ip_be, char *host, size_t host_sz) {
+    if (derp_id == 18) { parse_ipv4("176.58.90.147", ip_be); scpy(host, host_sz, "derp18b.tailscale.com"); }
+    else if (derp_id == 1) { parse_ipv4("199.38.181.104", ip_be); scpy(host, host_sz, "derp1f.tailscale.com"); }
+    else if (derp_id == 10) { parse_ipv4("192.73.240.161", ip_be); scpy(host, host_sz, "derp10b.tailscale.com"); }
+    else if (derp_id == 9) { parse_ipv4("209.177.156.94", ip_be); scpy(host, host_sz, "derp9d.tailscale.com"); }
+    else if (derp_id == 20) { parse_ipv4("103.6.84.152", ip_be); scpy(host, host_sz, "derp20b.tailscale.com"); }
+    else { parse_ipv4("176.58.90.147", ip_be); scpy(host, host_sz, "derp18b.tailscale.com"); }
+}
+
 static void ts_reload(void) {
     g_ts_has_keys = 0;
     g_ts_self_ip = 0;
@@ -238,10 +257,10 @@ static void ts_reload(void) {
                 while (*p == '\n' || *p == '\r') p++;
                 if (line[0] == '\0' || line[0] == '#') continue;
 
-                char *f[7] = { 0, 0, 0, 0, 0, 0, 0 };
+                char *f[9] = { 0, 0, 0, 0, 0, 0, 0, 0, 0 };
                 int fi = 0;
                 f[fi++] = line;
-                for (char *q = line; *q && fi < 7; q++) {
+                for (char *q = line; *q && fi < 9; q++) {
                     if (*q == '|') { *q = '\0'; f[fi++] = q + 1; }
                 }
                 if (fi < 4) continue;
@@ -251,8 +270,14 @@ static void ts_reload(void) {
                 if (!hex_decode(f[1], tp->pub, 32)) continue;
                 parse_ip_port(f[2], &tp->ep1_ip, &tp->ep1_port);
                 parse_ip_port(f[3], &tp->ep2_ip, &tp->ep2_port);
+                if (fi >= 5) tp->derp_id = parse_int(f[4]);
                 if (fi >= 6) tp->is_exit = parse_int(f[5]);
-                if (tp->ep1_ip != 0 || tp->ep2_ip != 0) g_ts_peer_cnt++;
+                if (fi >= 9 && f[7][0] && f[8][0]) {
+                    parse_ipv4(f[7], &tp->derp_ip);
+                    scpy(tp->derp_host, sizeof(tp->derp_host), f[8]);
+                }
+                if (tp->derp_ip == 0) fill_default_derp(tp->derp_id, &tp->derp_ip, tp->derp_host, sizeof(tp->derp_host));
+                if (tp->ep1_ip != 0 || tp->ep2_ip != 0 || tp->derp_ip != 0) g_ts_peer_cnt++;
             }
         }
     }
@@ -497,8 +522,29 @@ static int wg_send_udp_to(uint32_t ip_be, uint16_t port, const uint8_t *buf, siz
     return sceNetSendto(g_wg_udp, buf, (unsigned int)len, 0, (const SceNetSockaddr *)&ep, sizeof(ep));
 }
 
-static int wg_send_udp(const uint8_t *buf, size_t len) {
+static int derp_io_rd(void *ctx, uint8_t *buf, size_t len) {
+    return TAI_CONTINUE(int, g_ref_recv, *(int *)ctx, buf, (unsigned int)len, 0);
+}
+
+static int derp_io_wr(void *ctx, const uint8_t *buf, size_t len) {
+    return TAI_CONTINUE(int, g_ref_send, *(int *)ctx, buf, (unsigned int)len, 0);
+}
+
+static int wg_send_pkt(const uint8_t *buf, size_t len) {
+    if (g_wg_via_derp) {
+        return (ts_derp_send_packet(&g_derp, g_wg_peer_pub, buf, len) == 0) ? (int)len : -1;
+    }
     return wg_send_udp_to(g_wg_ep_ip, g_wg_ep_port, buf, len);
+}
+
+static int wg_recv_pkt(uint8_t *buf, size_t cap) {
+    if (g_wg_via_derp) {
+        uint8_t spub[32];
+        return ts_derp_recv_packet(&g_derp, spub, buf, cap);
+    }
+    SceNetSockaddrIn from;
+    unsigned int flen = sizeof(from);
+    return sceNetRecvfrom(g_wg_udp, buf, (unsigned int)cap, 0, (SceNetSockaddr *)&from, &flen);
 }
 
 static int mem_eq32(const uint8_t a[32], const uint8_t b[32]) {
@@ -508,53 +554,103 @@ static int mem_eq32(const uint8_t a[32], const uint8_t b[32]) {
 
 static int wg_ensure_session_ex(const uint8_t priv[32], const uint8_t pub[32], const uint8_t *psk,
                                 uint32_t local_ip_be, uint32_t ep1_ip, uint16_t ep1_port,
-                                uint32_t ep2_ip, uint16_t ep2_port, int bind_ts_port) {
+                                uint32_t ep2_ip, uint16_t ep2_port,
+                                uint32_t derp_ip, const char *derp_host, int bind_ts_port) {
     uint64_t now = sceKernelGetProcessTimeWide();
-    if (g_wg.established && g_wg_udp >= 0 && mem_eq32(g_wg_peer_pub, pub) &&
+    int active_fd = g_wg_via_derp ? g_derp_sock : g_wg_udp;
+    if (g_wg.established && active_fd >= 0 && mem_eq32(g_wg_peer_pub, pub) &&
         g_wg_local_ip == local_ip_be && (now - g_wg_hs_us) < 110000000ULL) {
         return 0;
     }
 
     if (g_wg_udp >= 0) { TAI_CONTINUE(int, g_ref_close, g_wg_udp); g_wg_udp = -1; }
-    g_wg_udp = TAI_CONTINUE(int, g_ref_socket, "wg_udp", SCE_NET_AF_INET, SCE_NET_SOCK_DGRAM, 0);
-    if (g_wg_udp < 0) return -1;
-    int tmo = 1200000;
-    sceNetSetsockopt(g_wg_udp, SCE_NET_SOL_SOCKET, SCE_NET_SO_RCVTIMEO, &tmo, sizeof(tmo));
-    sceNetSetsockopt(g_wg_udp, SCE_NET_SOL_SOCKET, SCE_NET_SO_SNDTIMEO, &tmo, sizeof(tmo));
-
-    if (bind_ts_port) {
-        SceNetSockaddrIn la;
-        zmem(&la, sizeof(la));
-        la.sin_len = sizeof(la);
-        la.sin_family = SCE_NET_AF_INET;
-        la.sin_port = (uint16_t)(((41641u & 0xFFu) << 8) | ((41641u >> 8) & 0xFFu));
-        sceNetBind(g_wg_udp, (const SceNetSockaddr *)&la, sizeof(la));
-    }
+    if (g_derp_sock >= 0) { TAI_CONTINUE(int, g_ref_close, g_derp_sock); g_derp_sock = -1; }
+    g_wg_via_derp = 0;
 
     g_wg_local_ip = local_ip_be;
     sceClibMemcpy(g_wg_peer_pub, pub, 32);
-    wg_session_init(&g_wg, priv, pub, psk);
 
-    uint8_t rand32[32], init148[148], resp[256];
-    for (int attempt = 0; attempt < 3; attempt++) {
+    if (ep1_ip || ep2_ip) {
+        g_wg_udp = TAI_CONTINUE(int, g_ref_socket, "wg_udp", SCE_NET_AF_INET, SCE_NET_SOCK_DGRAM, 0);
+        if (g_wg_udp >= 0) {
+            int tmo = derp_ip ? 650000 : 1200000;
+            sceNetSetsockopt(g_wg_udp, SCE_NET_SOL_SOCKET, SCE_NET_SO_RCVTIMEO, &tmo, sizeof(tmo));
+            sceNetSetsockopt(g_wg_udp, SCE_NET_SOL_SOCKET, SCE_NET_SO_SNDTIMEO, &tmo, sizeof(tmo));
+            if (bind_ts_port) {
+                SceNetSockaddrIn la;
+                zmem(&la, sizeof(la));
+                la.sin_len = sizeof(la);
+                la.sin_family = SCE_NET_AF_INET;
+                la.sin_port = (uint16_t)(((41641u & 0xFFu) << 8) | ((41641u >> 8) & 0xFFu));
+                sceNetBind(g_wg_udp, (const SceNetSockaddr *)&la, sizeof(la));
+            }
+            wg_session_init(&g_wg, priv, pub, psk);
+            uint8_t rand32[32], init148[148], resp[256];
+            int tries = derp_ip ? 1 : 3;
+            for (int attempt = 0; attempt < tries; attempt++) {
+                wg_make_rand32(rand32);
+                uint32_t lidx = ((uint32_t)rand32[0] << 24) | ((uint32_t)rand32[1] << 16) | ((uint32_t)rand32[2] << 8) | rand32[3];
+                wg_build_initiation(&g_wg, init148, rand32, lidx, wg_get_unix_sec(), ((uint32_t)sceKernelGetProcessTimeWide() & 0xFFFFFu) * 900u);
+                int sent_any = 0;
+                if (ep1_ip && ep1_port && wg_send_udp_to(ep1_ip, ep1_port, init148, 148) == 148) sent_any = 1;
+                if (ep2_ip && ep2_port && (ep2_ip != ep1_ip || ep2_port != ep1_port)) {
+                    if (wg_send_udp_to(ep2_ip, ep2_port, init148, 148) == 148) sent_any = 1;
+                }
+                if (!sent_any) continue;
+                SceNetSockaddrIn from;
+                unsigned int flen = sizeof(from);
+                int r = sceNetRecvfrom(g_wg_udp, resp, sizeof(resp), 0, (SceNetSockaddr *)&from, &flen);
+                if (r == 92 && wg_consume_response(&g_wg, resp) == 0) {
+                    g_wg_ep_ip = from.sin_addr.s_addr;
+                    g_wg_ep_port = (uint16_t)(((from.sin_port & 0xFFu) << 8) | ((from.sin_port >> 8) & 0xFFu));
+                    g_wg_hs_us = sceKernelGetProcessTimeWide();
+                    return 0;
+                }
+            }
+            TAI_CONTINUE(int, g_ref_close, g_wg_udp);
+            g_wg_udp = -1;
+        }
+    }
+
+    if (derp_ip != 0 && derp_host && derp_host[0]) {
+        g_derp_sock = TAI_CONTINUE(int, g_ref_socket, "ts_derp", SCE_NET_AF_INET, SCE_NET_SOCK_STREAM, 0);
+        if (g_derp_sock < 0) return -1;
+        int dtmo = 4000000;
+        sceNetSetsockopt(g_derp_sock, SCE_NET_SOL_SOCKET, SCE_NET_SO_RCVTIMEO, &dtmo, sizeof(dtmo));
+        sceNetSetsockopt(g_derp_sock, SCE_NET_SOL_SOCKET, SCE_NET_SO_SNDTIMEO, &dtmo, sizeof(dtmo));
+        SceNetSockaddrIn dsa;
+        zmem(&dsa, sizeof(dsa));
+        dsa.sin_len = sizeof(dsa);
+        dsa.sin_family = SCE_NET_AF_INET;
+        dsa.sin_port = (uint16_t)(((443u & 0xFFu) << 8) | ((443u >> 8) & 0xFFu));
+        dsa.sin_addr.s_addr = derp_ip;
+        if (TAI_CONTINUE(int, g_ref_connect, g_derp_sock, (const SceNetSockaddr *)&dsa, sizeof(dsa)) < 0) {
+            TAI_CONTINUE(int, g_ref_close, g_derp_sock); g_derp_sock = -1;
+            return -1;
+        }
+        uint8_t r88[96];
+        wg_make_rand32(r88); wg_make_rand32(r88 + 32); wg_make_rand32(r88 + 64);
+        if (ts_derp_connect(&g_derp, derp_io_rd, derp_io_wr, &g_derp_sock, derp_host, priv, r88) < 0) {
+            TAI_CONTINUE(int, g_ref_close, g_derp_sock); g_derp_sock = -1;
+            return -1;
+        }
+        wg_session_init(&g_wg, priv, pub, psk);
+        uint8_t rand32[32], init148[148], resp[256], spub[32];
         wg_make_rand32(rand32);
         uint32_t lidx = ((uint32_t)rand32[0] << 24) | ((uint32_t)rand32[1] << 16) | ((uint32_t)rand32[2] << 8) | rand32[3];
         wg_build_initiation(&g_wg, init148, rand32, lidx, wg_get_unix_sec(), ((uint32_t)sceKernelGetProcessTimeWide() & 0xFFFFFu) * 900u);
-        int sent_any = 0;
-        if (ep1_ip && ep1_port && wg_send_udp_to(ep1_ip, ep1_port, init148, 148) == 148) sent_any = 1;
-        if (ep2_ip && ep2_port && (ep2_ip != ep1_ip || ep2_port != ep1_port)) {
-            if (wg_send_udp_to(ep2_ip, ep2_port, init148, 148) == 148) sent_any = 1;
+        if (ts_derp_send_packet(&g_derp, pub, init148, 148) == 0) {
+            for (int k = 0; k < 6; k++) {
+                int r = ts_derp_recv_packet(&g_derp, spub, resp, sizeof(resp));
+                if (r == 92 && wg_consume_response(&g_wg, resp) == 0) {
+                    g_wg_via_derp = 1;
+                    g_wg_hs_us = sceKernelGetProcessTimeWide();
+                    return 0;
+                }
+                if (r < 0) break;
+            }
         }
-        if (!sent_any) continue;
-        SceNetSockaddrIn from;
-        unsigned int flen = sizeof(from);
-        int r = sceNetRecvfrom(g_wg_udp, resp, sizeof(resp), 0, (SceNetSockaddr *)&from, &flen);
-        if (r == 92 && wg_consume_response(&g_wg, resp) == 0) {
-            g_wg_ep_ip = from.sin_addr.s_addr;
-            g_wg_ep_port = (uint16_t)(((from.sin_port & 0xFFu) << 8) | ((from.sin_port >> 8) & 0xFFu));
-            g_wg_hs_us = sceKernelGetProcessTimeWide();
-            return 0;
-        }
+        TAI_CONTINUE(int, g_ref_close, g_derp_sock); g_derp_sock = -1;
     }
     return -1;
 }
@@ -565,7 +661,7 @@ static int wg_ensure_session(void) {
     if (wg_b64_decode(g_cfg.wg_pub_b64, pub, 32) != 32) return -1;
     int has_psk = (g_cfg.wg_psk_b64[0] && wg_b64_decode(g_cfg.wg_psk_b64, psk, 32) == 32);
     return wg_ensure_session_ex(priv, pub, has_psk ? psk : NULL,
-        g_cfg.wg_addr_be, g_cfg.proxy_ip_be, g_cfg.proxy_port, 0, 0, 0);
+        g_cfg.wg_addr_be, g_cfg.proxy_ip_be, g_cfg.proxy_port, 0, 0, 0, NULL, 0);
 }
 
 static WgTcpConn *wg_find_conn(int app_sock) {
@@ -598,7 +694,7 @@ static int wg_send_tcp(WgTcpConn *c, uint8_t flags, const uint8_t *data, size_t 
         c->src_port, c->dst_port, c->seq, c->ack, flags, 32768, data, len, ++c->ip_id);
     int wlen = wg_encrypt_transport(&g_wg, wg_pkt, sizeof(wg_pkt), ip_pkt, ip_len);
     if (wlen < 0) return -1;
-    if (wg_send_udp(wg_pkt, (size_t)wlen) != wlen) return -1;
+    if (wg_send_pkt(wg_pkt, (size_t)wlen) != wlen) return -1;
     return 0;
 }
 
@@ -622,9 +718,7 @@ static size_t wg_rx_pop(WgTcpConn *c, uint8_t *out, size_t max_len) {
 
 static int wg_pump_one(WgTcpConn *want_conn, int *got_synack, int *got_ack) {
     uint8_t raw[1600], ip[1560];
-    SceNetSockaddrIn from;
-    unsigned int flen = sizeof(from);
-    int r = sceNetRecvfrom(g_wg_udp, raw, sizeof(raw), 0, (SceNetSockaddr *)&from, &flen);
+    int r = wg_recv_pkt(raw, sizeof(raw));
     if (r <= 0) return -1;
     int ip_len = wg_decrypt_transport(&g_wg, ip, sizeof(ip), raw, (size_t)r);
     if (ip_len < 40 || (ip[0] >> 4) != 4 || ip[9] != 6) return 0;
@@ -697,11 +791,12 @@ static int wg_tcp_connect(int app_sock, uint32_t dst_ip_be, uint16_t dst_port_be
 
 static int ts_tcp_connect(int app_sock, uint32_t dst_ip_be, uint16_t dst_port_be, const TsPeer *peer) {
     if (wg_ensure_session_ex(g_ts_node_priv, peer->pub, NULL, g_ts_self_ip,
-                             peer->ep1_ip, peer->ep1_port, peer->ep2_ip, peer->ep2_port, 1) < 0) {
+                             peer->ep1_ip, peer->ep1_port, peer->ep2_ip, peer->ep2_port,
+                             peer->derp_ip, peer->derp_host, 1) < 0) {
         log_err_code("VF-4006");
         return -1;
     }
-    int r = wg_tcp_open_channel(app_sock, dst_ip_be, dst_port_be, "TS-WG");
+    int r = wg_tcp_open_channel(app_sock, dst_ip_be, dst_port_be, g_wg_via_derp ? "TS-DERP" : "TS-WG");
     if (r < 0) log_err_code("VF-1004");
     return r;
 }
@@ -856,6 +951,7 @@ int module_start(SceSize args, const void *argp) {
 int module_stop(SceSize args, const void *argp) {
     (void)args; (void)argp;
     if (g_wg_udp >= 0) { sceNetSocketClose(g_wg_udp); g_wg_udp = -1; }
+    if (g_derp_sock >= 0) { sceNetSocketClose(g_derp_sock); g_derp_sock = -1; }
     if (g_hook_connect >= 0) taiHookRelease(g_hook_connect, g_ref_connect);
     if (g_hook_send    >= 0) taiHookRelease(g_hook_send,    g_ref_send);
     if (g_hook_recv    >= 0) taiHookRelease(g_hook_recv,    g_ref_recv);

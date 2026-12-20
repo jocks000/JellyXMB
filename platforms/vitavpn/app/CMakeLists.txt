@@ -14,7 +14,7 @@ include("${VITASDK}/share/vita.cmake" REQUIRED)
 
 set(VITA_APP_NAME "VitaVPN")
 set(VITA_TITLEID  "VVPN00001")
-set(VITA_VERSION  "01.20")
+set(VITA_VERSION  "01.30")
 
 set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../..")
 
@@ -28,6 +28,7 @@ add_executable(${PROJECT_NAME}
   "${ROOT_DIR}/third_party/cjson/cJSON.c"
   "${CMAKE_CURRENT_SOURCE_DIR}/../plugin/wg_core.c"
   "${CMAKE_CURRENT_SOURCE_DIR}/../plugin/ts_core.c"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../plugin/ts_derp.c"
   "${CMAKE_CURRENT_SOURCE_DIR}/../sdk/src/vitavpn_i18n.c"
   "${CMAKE_CURRENT_SOURCE_DIR}/../sdk/src/vitavpn_errors.c"
 )

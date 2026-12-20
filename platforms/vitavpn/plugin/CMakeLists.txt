@@ -19,6 +19,8 @@ set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -nostdlib -Wl,--gc-section
 add_executable(${PROJECT_NAME}
   vitavpn_plugin.c
   wg_core.c
+  ts_core.c
+  ts_derp.c
 )
 
 target_link_libraries(${PROJECT_NAME}

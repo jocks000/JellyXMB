@@ -25,6 +25,7 @@ set(VVPN_INC_DIRS
 add_library(vitavpn_crypto STATIC
   "${VVPN_PLUGIN_DIR}/wg_core.c"
   "${VVPN_PLUGIN_DIR}/ts_core.c"
+  "${VVPN_PLUGIN_DIR}/ts_derp.c"
 )
 target_include_directories(vitavpn_crypto PUBLIC ${VVPN_INC_DIRS})
 
@@ -48,6 +49,7 @@ target_include_directories(vitavpn_i18n PUBLIC ${VVPN_INC_DIRS})
 add_library(vitavpn STATIC
   "${VVPN_PLUGIN_DIR}/wg_core.c"
   "${VVPN_PLUGIN_DIR}/ts_core.c"
+  "${VVPN_PLUGIN_DIR}/ts_derp.c"
   "${CMAKE_CURRENT_SOURCE_DIR}/src/vitavpn_net.c"
   "${CMAKE_CURRENT_SOURCE_DIR}/src/vitavpn_provider.c"
   "${CMAKE_CURRENT_SOURCE_DIR}/src/vitavpn_i18n.c"

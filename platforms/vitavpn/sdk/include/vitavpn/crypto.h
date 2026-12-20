@@ -6,9 +6,12 @@
 
 #include "wg_core.h"
 #include "ts_core.h"
+#include "ts_derp.h"
 
 typedef WgSession    VvpnWgSession;
 typedef TsNoiseConn  VvpnTsConn;
+typedef TsTls13      VvpnTls13;
+typedef TsDerpConn   VvpnDerpConn;
 
 #define vvpn_blake2s              wg_blake2s
 #define vvpn_x25519               wg_x25519

@@ -25,6 +25,7 @@
 #include "cJSON.h"
 #include "qrcodegen.h"
 #include "ts_core.h"
+#include "ts_derp.h"
 #include "wg_core.h"
 #include "vitavpn/i18n.h"
 #include "vitavpn/errors.h"
@@ -79,6 +80,8 @@ typedef struct {
     char ep2[32];
     int  derp;
     int  is_exit;
+    char derp_ip[24];
+    char derp_host[40];
 } UiTsPeer;
 
 static VpnCfg g_cfg;
@@ -246,10 +249,10 @@ static void load_saved_ts_peers(void) {
         if (*p) *p++ = '\0';
         while (*p == '\n' || *p == '\r') p++;
         if (!line[0] || line[0] == '#') continue;
-        char *f[7] = { 0, 0, 0, 0, 0, 0, 0 };
+        char *f[9] = { 0, 0, 0, 0, 0, 0, 0, 0, 0 };
         int fi = 0;
         f[fi++] = line;
-        for (char *q = line; *q && fi < 7; q++) {
+        for (char *q = line; *q && fi < 9; q++) {
             if (*q == '|') { *q = '\0'; f[fi++] = q + 1; }
         }
         if (fi < 4) continue;
@@ -263,6 +266,13 @@ static void load_saved_ts_peers(void) {
         if (fi >= 6) u->is_exit = atoi(f[5]);
         if (fi >= 7 && f[6][0]) snprintf(u->name, sizeof(u->name), "%.39s", f[6]);
         else snprintf(u->name, sizeof(u->name), "peer-%d", g_ts_peer_cnt);
+        if (fi >= 9 && f[7][0] && f[8][0]) {
+            snprintf(u->derp_ip, sizeof(u->derp_ip), "%.23s", f[7]);
+            snprintf(u->derp_host, sizeof(u->derp_host), "%.39s", f[8]);
+        } else {
+            snprintf(u->derp_ip, sizeof(u->derp_ip), "176.58.90.147");
+            snprintf(u->derp_host, sizeof(u->derp_host), "derp18b.tailscale.com");
+        }
     }
     free(txt);
 }
@@ -486,6 +496,9 @@ static int parse_and_save_map_response(const char *raw, int raw_len, const uint8
         }
     }
 
+    cJSON *dmap = cJSON_GetObjectItemCaseSensitive(root, "DERPMap");
+    cJSON *dregs = dmap ? cJSON_GetObjectItemCaseSensitive(dmap, "Regions") : NULL;
+
     char *pout = (char *)calloc(1, 8192);
     int pcnt = 0;
     cJSON *peers = cJSON_GetObjectItemCaseSensitive(root, "Peers");
@@ -535,6 +548,20 @@ static int parse_and_save_map_response(const char *raw, int raw_len, const uint8
                 const char *col = strrchr(dj->valuestring, ':');
                 if (col) derp = atoi(col + 1);
             }
+            char dip[24] = "176.58.90.147", dhost[40] = "derp18b.tailscale.com";
+            if (dregs && derp > 0) {
+                char rkey[16];
+                snprintf(rkey, sizeof(rkey), "%d", derp);
+                cJSON *reg = cJSON_GetObjectItemCaseSensitive(dregs, rkey);
+                cJSON *nodes = reg ? cJSON_GetObjectItemCaseSensitive(reg, "Nodes") : NULL;
+                cJSON *n0 = (cJSON_IsArray(nodes) && cJSON_GetArraySize(nodes) > 0) ? cJSON_GetArrayItem(nodes, 0) : NULL;
+                if (n0) {
+                    cJSON *ni = cJSON_GetObjectItemCaseSensitive(n0, "IPv4");
+                    cJSON *nh = cJSON_GetObjectItemCaseSensitive(n0, "HostName");
+                    if (cJSON_IsString(ni) && ni->valuestring[0]) snprintf(dip, sizeof(dip), "%.23s", ni->valuestring);
+                    if (cJSON_IsString(nh) && nh->valuestring[0]) snprintf(dhost, sizeof(dhost), "%.39s", nh->valuestring);
+                }
+            }
 
             int is_exit = 0;
             cJSON *alw = cJSON_GetObjectItemCaseSensitive(pr, "AllowedIPs");
@@ -571,9 +598,11 @@ static int parse_and_save_map_response(const char *raw, int raw_len, const uint8
             snprintf(u->ep2, sizeof(u->ep2), "%.31s", ep2);
             u->derp = derp;
             u->is_exit = is_exit;
+            snprintf(u->derp_ip, sizeof(u->derp_ip), "%.23s", dip);
+            snprintf(u->derp_host, sizeof(u->derp_host), "%.39s", dhost);
 
-            char line[220];
-            snprintf(line, sizeof(line), "%s|%s|%s|%s|%d|%d|%s\n", ip4, u->pub_hex, ep1, ep2, derp, is_exit, hname);
+            char line[280];
+            snprintf(line, sizeof(line), "%s|%s|%s|%s|%d|%d|%s|%s|%s\n", ip4, u->pub_hex, ep1, ep2, derp, is_exit, hname, dip, dhost);
             if (strlen(pout) + strlen(line) + 1 < 8192) strcat(pout, line);
         }
         write_text_file(VPN_TS_PEERS_PATH, pout);
@@ -791,6 +820,9 @@ static void start_ts_auth_thread(void) {
     if (g_ts_thid >= 0) sceKernelStartThread(g_ts_thid, 0, NULL);
 }
 
+static int app_derp_rd(void *ctx, uint8_t *buf, size_t len) { return sceNetRecv(*(int *)ctx, buf, (unsigned int)len, 0); }
+static int app_derp_wr(void *ctx, const uint8_t *buf, size_t len) { return sceNetSend(*(int *)ctx, buf, (unsigned int)len, 0); }
+
 static void test_ts_peer_handshake(void) {
     if (g_ts_peer_cnt <= 0 || g_ts_peer_sel < 0 || g_ts_peer_sel >= g_ts_peer_cnt) return;
     UiTsPeer *pr = &g_ts_peers[g_ts_peer_sel];
@@ -801,7 +833,7 @@ static void test_ts_peer_handshake(void) {
     const char *eps[2] = { pr->ep1, pr->ep2 };
     int s = sceNetSocket("ts_wgt", SCE_NET_AF_INET, SCE_NET_SOCK_DGRAM, 0);
     if (s < 0) return;
-    int tmo = 2000000;
+    int tmo = 700000;
     sceNetSetsockopt(s, SCE_NET_SOL_SOCKET, SCE_NET_SO_RCVTIMEO, &tmo, sizeof(tmo));
 
     WgSession wg;
@@ -833,18 +865,63 @@ static void test_ts_peer_handshake(void) {
     SceNetSockaddrIn from;
     unsigned int flen = sizeof(from);
     int rr = (sent > 0) ? sceNetRecvfrom(s, resp, sizeof(resp), 0, (SceNetSockaddr *)&from, &flen) : -1;
-    uint64_t ms = (sceKernelGetProcessTimeWide() - t0) / 1000ULL;
     sceNetSocketClose(s);
 
     if (rr == 92 && wg_consume_response(&wg, resp) == 0) {
+        uint64_t ms = (sceKernelGetProcessTimeWide() - t0) / 1000ULL;
         g_err = false;
         snprintf(g_status, sizeof(g_status), "DIRECT WIREGUARD OK -> %s (%s) en %llu ms ! 100%% autonome !", pr->name, pr->ts_ip, (unsigned long long)ms);
-    } else {
-        g_err = true;
-        char det[72];
-        snprintf(det, sizeof(det), "%s / %s", pr->name, pr->ep1[0] ? pr->ep1 : "DERP");
-        vvpn_err_format(VF_ERR_VPN_TS_PEER_UDP, det, g_status, sizeof(g_status));
+        return;
     }
+
+    const char *dip = pr->derp_ip[0] ? pr->derp_ip : "176.58.90.147";
+    const char *dhost = pr->derp_host[0] ? pr->derp_host : "derp18b.tailscale.com";
+    int ds = sceNetSocket("ts_dt", SCE_NET_AF_INET, SCE_NET_SOCK_STREAM, 0);
+    if (ds >= 0) {
+        int dtmo = 4000000;
+        sceNetSetsockopt(ds, SCE_NET_SOL_SOCKET, SCE_NET_SO_RCVTIMEO, &dtmo, sizeof(dtmo));
+        sceNetSetsockopt(ds, SCE_NET_SOL_SOCKET, SCE_NET_SO_SNDTIMEO, &dtmo, sizeof(dtmo));
+        SceNetSockaddrIn dsa;
+        memset(&dsa, 0, sizeof(dsa));
+        dsa.sin_len = sizeof(dsa);
+        dsa.sin_family = SCE_NET_AF_INET;
+        dsa.sin_port = sceNetHtons(443);
+        if (sceNetInetPton(SCE_NET_AF_INET, dip, &dsa.sin_addr) == 1 &&
+            sceNetConnect(ds, (const SceNetSockaddr *)&dsa, sizeof(dsa)) == 0) {
+            TsDerpConn *dc = (TsDerpConn *)calloc(1, sizeof(TsDerpConn));
+            if (dc) {
+                uint8_t r88[96];
+                make_rand32(r88, 0x112233u); make_rand32(r88 + 32, 0x445566u); make_rand32(r88 + 64, 0x778899u);
+                if (ts_derp_connect(dc, app_derp_rd, app_derp_wr, &ds, dhost, node_priv, r88) == 0) {
+                    wg_session_init(&wg, node_priv, peer_pub, NULL);
+                    make_rand32(r32, 0xCCDD0011u);
+                    lidx = ((uint32_t)r32[0] << 24) | ((uint32_t)r32[1] << 16) | ((uint32_t)r32[2] << 8) | r32[3];
+                    wg_build_initiation(&wg, init148, r32, lidx, get_unix_sec(), ((uint32_t)sceKernelGetProcessTimeWide() & 0xFFFFFu) * 900u);
+                    if (ts_derp_send_packet(dc, peer_pub, init148, 148) == 0) {
+                        uint8_t spub[32];
+                        for (int k = 0; k < 6; k++) {
+                            int dr = ts_derp_recv_packet(dc, spub, resp, sizeof(resp));
+                            if (dr == 92 && wg_consume_response(&wg, resp) == 0) {
+                                uint64_t ms = (sceKernelGetProcessTimeWide() - t0) / 1000ULL;
+                                free(dc); sceNetSocketClose(ds);
+                                g_err = false;
+                                snprintf(g_status, sizeof(g_status), "WIREGUARD OVER DERP OK (%s) -> %s (%s) en %llu ms !", dhost, pr->name, pr->ts_ip, (unsigned long long)ms);
+                                return;
+                            }
+                            if (dr < 0) break;
+                        }
+                    }
+                }
+                free(dc);
+            }
+        }
+        sceNetSocketClose(ds);
+    }
+
+    g_err = true;
+    char det[72];
+    snprintf(det, sizeof(det), "%s / %s", pr->name, dhost);
+    vvpn_err_format(VF_ERR_VPN_TS_PEER_UDP, det, g_status, sizeof(g_status));
 }
 
 static void test_standalone_wireguard(void) {
