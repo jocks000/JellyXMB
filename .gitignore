@@ -52,3 +52,6 @@ PS3ASSETS/
 config.json
 *.ini
 *.log
+
+platforms/vitavpn/sdk/build-vita/
+platforms/vitavpn/sdk/build-host/

@@ -1,0 +1,75 @@
+#ifndef VITAVPN_I18N_H
+#define VITAVPN_I18N_H
+
+#include <stdint.h>
+
+typedef enum {
+    VVPN_LANG_EN = 0,
+    VVPN_LANG_FR = 1,
+    VVPN_LANG_PT = 2,
+    VVPN_LANG_ES = 3,
+    VVPN_LANG_COUNT = 4
+} VvpnLang;
+
+typedef enum {
+    VVPN_STR_APP_TITLE = 0,
+    VVPN_STR_APP_SUBTITLE,
+    VVPN_STR_STATUS_INSTALLED,
+    VVPN_STR_STATUS_NOT_INSTALLED,
+    VVPN_STR_ASK_CHOOSE_VPN,
+    VVPN_STR_OPT_TAILSCALE_TITLE,
+    VVPN_STR_OPT_TAILSCALE_DESC,
+    VVPN_STR_OPT_PROTON_TITLE,
+    VVPN_STR_OPT_PROTON_DESC,
+    VVPN_STR_OPT_BOTH_TITLE,
+    VVPN_STR_OPT_BOTH_DESC,
+    VVPN_STR_OPT_QR_TITLE,
+    VVPN_STR_OPT_QR_DESC,
+    VVPN_STR_OPT_UNINSTALL_TITLE,
+    VVPN_STR_OPT_UNINSTALL_DESC,
+    VVPN_STR_HDR_WG_QR,
+    VVPN_STR_HDR_TS_OAUTH,
+    VVPN_STR_WG_SETUP_TITLE,
+    VVPN_STR_WG_STEP1,
+    VVPN_STR_WG_STEP2,
+    VVPN_STR_WG_STEP3,
+    VVPN_STR_WG_WAITING,
+    VVPN_STR_WG_TEST_OK,
+    VVPN_STR_WG_TEST_FAIL,
+    VVPN_STR_TS_QR_TITLE,
+    VVPN_STR_TS_STEP1,
+    VVPN_STR_TS_STEP2,
+    VVPN_STR_TS_STEP3,
+    VVPN_STR_TS_WAIT_FOLLOWUP,
+    VVPN_STR_TS_NO_PHONE_AFTER,
+    VVPN_STR_TS_CONNECTING,
+    VVPN_STR_TS_CONNECTED,
+    VVPN_STR_TS_PEERS_HINT,
+    VVPN_STR_TS_PRESS_TRIANGLE,
+    VVPN_STR_START_REBOOT_HINT,
+    VVPN_STR_FOOTER_MAIN,
+    VVPN_STR_FOOTER_WG,
+    VVPN_STR_FOOTER_TS,
+    VVPN_STR_SET_MENU_VPN,
+    VVPN_STR_SET_ENABLE_VPN,
+    VVPN_STR_SET_CHOOSE_VPN,
+    VVPN_STR_SET_TS_LOGIN,
+    VVPN_STR_SET_WG_QR,
+    VVPN_STR_SET_ADVANCED,
+    VVPN_STR_SET_BYPASS_LAN,
+    VVPN_STR_ERR_UNSAFE_HOMEBREW,
+    VVPN_STR_MSG_UNINSTALLED,
+    VVPN_STR_LANG_NAME,
+    VVPN_STR_COUNT
+} VvpnStrId;
+
+void        vvpn_i18n_set_lang(VvpnLang lang);
+VvpnLang    vvpn_i18n_get_lang(void);
+VvpnLang    vvpn_i18n_next_lang(void);
+VvpnLang    vvpn_i18n_from_code(const char *iso2);
+VvpnLang    vvpn_i18n_from_vita_syslang(int sce_sys_lang);
+const char *vvpn_i18n_lang_code(VvpnLang lang);
+const char *vvpn_tr(VvpnStrId id);
+const char *vvpn_tr_lang(VvpnLang lang, VvpnStrId id);
+
+#endif

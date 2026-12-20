@@ -11,6 +11,7 @@
 #include <psp2/power.h>
 #include <psp2/rtc.h>
 #include <psp2/sysmodule.h>
+#include <psp2/system_param.h>
 #include <vita2d.h>
 
 #include <math.h>
@@ -25,6 +26,7 @@
 #include "qrcodegen.h"
 #include "ts_core.h"
 #include "wg_core.h"
+#include "vitavpn/i18n.h"
 
 unsigned int _newlib_heap_size_user = 32 * 1024 * 1024;
 int sceUserMainThreadStackSize = 1 * 1024 * 1024;
@@ -1223,6 +1225,10 @@ int main(void) {
     memset(&app_init, 0, sizeof(app_init));
     memset(&app_boot, 0, sizeof(app_boot));
     sceAppUtilInit(&app_init, &app_boot);
+    int sys_lang = 1;
+    if (sceAppUtilSystemParamGetInt(SCE_SYSTEM_PARAM_ID_LANG, &sys_lang) >= 0) {
+        vvpn_i18n_set_lang(vvpn_i18n_from_vita_syslang(sys_lang));
+    }
 
     sceSysmoduleLoadModule(SCE_SYSMODULE_NET);
     g_net_mem = malloc(1024 * 1024);
@@ -1264,21 +1270,6 @@ int main(void) {
     float t = 0.0f;
     bool running = true;
 
-    const char *titles[5] = {
-        "Tailscale  (100% Autonome - Connexion Google / GitHub / Apple)",
-        "ProtonVPN / WireGuard  (100% Autonome sur la Vita)",
-        "Installer ProtonVPN + Tailscale  (Recommande)",
-        "Portail QR ProtonVPN / WireGuard  (coller .conf)",
-        "Desinstaller VitaVPN"
-    };
-    const char *descs[5] = {
-        "Client ts2021 Noise_IK + WireGuard embarque : QR officiel Tailscale, ZERO PC apres login !",
-        "Moteur WireGuard natif dans vitavpn.suprx : ZERO PC, ZERO telephone requis apres setup !",
-        "Installe les plugins et ouvre la connexion Tailscale (bascule dans Parametres -> Reseau -> VPN)",
-        "Ouvre http://<vita>:8099 pour coller votre .conf WireGuard depuis votre tel",
-        "Retire vitavpn.suprx et le menu Parametres -> Reseau -> VPN"
-    };
-
     while (running) {
         t += 0.016f;
         if (g_screen == 1) poll_web_portal();
@@ -1286,6 +1277,8 @@ int main(void) {
         sceCtrlPeekBufferPositive(0, &pad, 1);
         uint32_t pressed = pad.buttons & ~old_pad.buttons;
         old_pad = pad;
+
+        if (pressed & SCE_CTRL_SELECT) vvpn_i18n_next_lang();
 
         if (g_screen == 0) {
             if (pressed & SCE_CTRL_UP)   sel = (sel + kRows - 1) % kRows;
@@ -1327,20 +1320,33 @@ int main(void) {
         vita2d_draw_rectangle(0, 72, SCREEN_W, 2, RGBA8(92, 185, 255, 175));
         if (fnt_bold) {
             const char *hdr_t = (g_screen == 2)
-                ? "VitaVPN  -  Tailscale 100% Autonome (Google / GitHub)"
-                : ((g_screen == 1) ? "VitaVPN  -  ProtonVPN / WireGuard (QR)" : "VitaVPN  -  VPN 100% Autonome PS Vita");
+                ? vvpn_tr(VVPN_STR_HDR_TS_OAUTH)
+                : ((g_screen == 1) ? vvpn_tr(VVPN_STR_HDR_WG_QR) : vvpn_tr(VVPN_STR_APP_TITLE));
             vita2d_font_draw_text(fnt_bold, 32, 40, RGBA8(245, 250, 255, 255), 24, hdr_t);
         }
         if (fnt_reg) {
-            vita2d_font_draw_text(fnt_reg, 32, 60, RGBA8(165, 205, 245, 235), 14,
-                "Tailscale ts2021 + WireGuard natifs embarques : ZERO PC ni telephone requis apres login !");
-            vita2d_font_draw_text(fnt_bold, 740, 44,
+            vita2d_font_draw_text(fnt_reg, 32, 60, RGBA8(165, 205, 245, 235), 14, vvpn_tr(VVPN_STR_APP_SUBTITLE));
+            vita2d_font_draw_text(fnt_bold, 725, 44,
                 g_installed ? RGBA8(120, 245, 165, 255) : RGBA8(255, 205, 120, 255), 16,
-                g_installed ? "Statut: INSTALLE" : "Statut: NON INSTALLE");
+                g_installed ? vvpn_tr(VVPN_STR_STATUS_INSTALLED) : vvpn_tr(VVPN_STR_STATUS_NOT_INSTALLED));
         }
 
         if (g_screen == 0) {
-            if (fnt_bold) vita2d_font_draw_text(fnt_bold, 34, 108, RGBA8(150, 215, 255, 255), 19, "Quel VPN voulez-vous installer ?");
+            const char *titles[5] = {
+                vvpn_tr(VVPN_STR_OPT_TAILSCALE_TITLE),
+                vvpn_tr(VVPN_STR_OPT_PROTON_TITLE),
+                vvpn_tr(VVPN_STR_OPT_BOTH_TITLE),
+                vvpn_tr(VVPN_STR_OPT_QR_TITLE),
+                vvpn_tr(VVPN_STR_OPT_UNINSTALL_TITLE)
+            };
+            const char *descs[5] = {
+                vvpn_tr(VVPN_STR_OPT_TAILSCALE_DESC),
+                vvpn_tr(VVPN_STR_OPT_PROTON_DESC),
+                vvpn_tr(VVPN_STR_OPT_BOTH_DESC),
+                vvpn_tr(VVPN_STR_OPT_QR_DESC),
+                vvpn_tr(VVPN_STR_OPT_UNINSTALL_DESC)
+            };
+            if (fnt_bold) vita2d_font_draw_text(fnt_bold, 34, 108, RGBA8(150, 215, 255, 255), 19, vvpn_tr(VVPN_STR_ASK_CHOOSE_VPN));
             float pulse = 0.5f + 0.5f * sinf(t * 3.0f);
             for (int i = 0; i < kRows; i++) {
                 int y = 124 + i * 64;
@@ -1356,20 +1362,20 @@ int main(void) {
             vita2d_draw_rectangle(356, 102, 562, 292, RGBA8(14, 26, 54, 225));
             vita2d_draw_rectangle(356, 102, 562, 4, g_cfg.enabled ? RGBA8(80, 240, 160, 240) : RGBA8(100, 175, 255, 225));
             if (fnt_bold) {
-                vita2d_font_draw_text(fnt_bold, 378, 138, RGBA8(120, 245, 175, 255), 20, "Setup unique ProtonVPN / WireGuard");
+                vita2d_font_draw_text(fnt_bold, 378, 138, RGBA8(120, 245, 175, 255), 20, vvpn_tr(VVPN_STR_WG_SETUP_TITLE));
                 vita2d_font_draw_text(fnt_bold, 378, 170, RGBA8(155, 220, 255, 255), 17, g_qr_url);
             }
             if (fnt_reg) {
-                vita2d_font_draw_text(fnt_reg, 378, 206, RGBA8(225, 238, 255, 245), 15, "1. Scannez ce QR Code avec votre tel (meme Wi-Fi).");
-                vita2d_font_draw_text(fnt_reg, 378, 232, RGBA8(225, 238, 255, 245), 15, "2. Collez votre .conf WireGuard (ProtonVPN, Mullvad, etc.).");
-                vita2d_font_draw_text(fnt_reg, 378, 258, RGBA8(225, 238, 255, 245), 15, "3. Fermez votre tel ! Appuyez sur CARRE pour tester le handshake.");
+                vita2d_font_draw_text(fnt_reg, 378, 206, RGBA8(225, 238, 255, 245), 15, vvpn_tr(VVPN_STR_WG_STEP1));
+                vita2d_font_draw_text(fnt_reg, 378, 232, RGBA8(225, 238, 255, 245), 15, vvpn_tr(VVPN_STR_WG_STEP2));
+                vita2d_font_draw_text(fnt_reg, 378, 258, RGBA8(225, 238, 255, 245), 15, vvpn_tr(VVPN_STR_WG_STEP3));
                 vita2d_draw_rectangle(378, 276, 518, 58, RGBA8(8, 16, 34, 230));
                 vita2d_font_draw_text(fnt_bold, 392, 299, RGBA8(140, 240, 185, 255), 14, g_wg_info);
                 vita2d_font_draw_textf(fnt_reg, 392, 323, RGBA8(185, 215, 248, 240), 13,
-                    "VPN: %s (%s) | Imports tel: %d",
-                    g_cfg.provider == 0 ? "ProtonVPN/WireGuard Autonome" : (g_cfg.provider == 1 ? "Tailscale Autonome" : "Custom"),
-                    g_cfg.enabled ? "ON" : "OFF", g_phone_saves);
-                vita2d_font_draw_text(fnt_bold, 378, 368, RGBA8(150, 215, 255, 255), 15, "START : Redemarrer -> Parametres -> Reseau -> VPN");
+                    "VPN: %s (%s) | Imports: %d | %s",
+                    g_cfg.provider == 0 ? "ProtonVPN/WireGuard" : (g_cfg.provider == 1 ? "Tailscale" : "Custom"),
+                    g_cfg.enabled ? "ON" : "OFF", g_phone_saves, vvpn_tr(VVPN_STR_LANG_NAME));
+                vita2d_font_draw_text(fnt_bold, 378, 368, RGBA8(150, 215, 255, 255), 15, vvpn_tr(VVPN_STR_START_REBOOT_HINT));
             }
         } else {
             if (g_ts_state == 2 && g_ts_qr_ready) {
@@ -1377,15 +1383,15 @@ int main(void) {
                 vita2d_draw_rectangle(358, 100, 560, 296, RGBA8(14, 26, 54, 225));
                 vita2d_draw_rectangle(358, 100, 560, 4, RGBA8(110, 215, 255, 240));
                 if (fnt_bold) {
-                    vita2d_font_draw_text(fnt_bold, 380, 136, RGBA8(120, 245, 175, 255), 20, "QR Officiel Tailscale (OAuth)");
+                    vita2d_font_draw_text(fnt_bold, 380, 136, RGBA8(120, 245, 175, 255), 20, vvpn_tr(VVPN_STR_TS_QR_TITLE));
                     vita2d_font_draw_text(fnt_bold, 380, 168, RGBA8(155, 220, 255, 255), 15, g_ts_auth_url);
                 }
                 if (fnt_reg) {
-                    vita2d_font_draw_text(fnt_reg, 380, 206, RGBA8(225, 238, 255, 245), 15, "1. Scannez ce QR Code avec votre telephone.");
-                    vita2d_font_draw_text(fnt_reg, 380, 234, RGBA8(225, 238, 255, 245), 15, "2. Choisissez Google, GitHub, Apple ou Microsoft.");
-                    vita2d_font_draw_text(fnt_reg, 380, 262, RGBA8(225, 238, 255, 245), 15, "3. Cliquez 'Connect' : la PS Vita recoit ses peers automatiquement !");
-                    vita2d_font_draw_text(fnt_reg, 380, 298, RGBA8(150, 235, 190, 245), 14, "En attente de validation Tailscale (Followup actif)...");
-                    vita2d_font_draw_text(fnt_reg, 380, 336, RGBA8(185, 215, 248, 230), 14, "Une fois valide, votre telephone n'est PLUS JAMAIS necessaire.");
+                    vita2d_font_draw_text(fnt_reg, 380, 206, RGBA8(225, 238, 255, 245), 15, vvpn_tr(VVPN_STR_TS_STEP1));
+                    vita2d_font_draw_text(fnt_reg, 380, 234, RGBA8(225, 238, 255, 245), 15, vvpn_tr(VVPN_STR_TS_STEP2));
+                    vita2d_font_draw_text(fnt_reg, 380, 262, RGBA8(225, 238, 255, 245), 15, vvpn_tr(VVPN_STR_TS_STEP3));
+                    vita2d_font_draw_text(fnt_reg, 380, 298, RGBA8(150, 235, 190, 245), 14, vvpn_tr(VVPN_STR_TS_WAIT_FOLLOWUP));
+                    vita2d_font_draw_text(fnt_reg, 380, 336, RGBA8(185, 215, 248, 230), 14, vvpn_tr(VVPN_STR_TS_NO_PHONE_AFTER));
                 }
             } else {
                 vita2d_draw_rectangle(32, 96, SCREEN_W - 64, 344, RGBA8(14, 26, 54, 225));
@@ -1395,9 +1401,7 @@ int main(void) {
                         g_ts_state == 3 ? RGBA8(120, 245, 175, 255) : RGBA8(155, 215, 255, 255), 19, g_ts_msg);
                 }
                 if (fnt_reg && g_ts_peer_cnt > 0) {
-                    vita2d_font_draw_textf(fnt_reg, 52, 160, RGBA8(190, 220, 250, 240), 14,
-                        "Appareils Tailnet synchronises (%d) - D-Pad: choisir, CARRE: tester WireGuard direct, TRIANGLE: re-sync :",
-                        g_ts_peer_cnt);
+                    vita2d_font_draw_text(fnt_reg, 52, 160, RGBA8(190, 220, 250, 240), 14, vvpn_tr(VVPN_STR_TS_PEERS_HINT));
                     int max_show = (g_ts_peer_cnt > 7) ? 7 : g_ts_peer_cnt;
                     int start_i = (g_ts_peer_sel >= max_show) ? (g_ts_peer_sel - max_show + 1) : 0;
                     for (int k = 0; k < max_show && (start_i + k) < g_ts_peer_cnt; k++) {
@@ -1414,9 +1418,7 @@ int main(void) {
                     }
                 } else if (fnt_reg) {
                     vita2d_font_draw_text(fnt_reg, 52, 176, RGBA8(210, 228, 250, 235), 15,
-                        g_ts_state == 1
-                            ? "Negociation Noise_IK_25519_ChaChaPoly_BLAKE2s + HTTP/2 avec controlplane.tailscale.com..."
-                            : "Appuyez sur TRIANGLE pour lancer la connexion Google / GitHub / Apple.");
+                        g_ts_state == 1 ? vvpn_tr(VVPN_STR_TS_CONNECTING) : vvpn_tr(VVPN_STR_TS_PRESS_TRIANGLE));
                 }
             }
         }
@@ -1429,11 +1431,9 @@ int main(void) {
         vita2d_draw_rectangle(0, SCREEN_H - 36, SCREEN_W, 36, RGBA8(0, 0, 0, 195));
         if (fnt_reg) {
             const char *ftr = (g_screen == 2)
-                ? "TRIANGLE: Connecter / Sync Tailscale    CARRE: Test WireGuard    START: Redemarrer    O: Retour"
-                : ((g_screen == 1)
-                    ? "CARRE: Tester Handshake WireGuard (Autonome)    START: Redemarrer    O: Retour"
-                    : "D-Pad: Choisir    X: Installer / Configurer    START: Redemarrer    O: Quitter");
-            vita2d_font_draw_text(fnt_reg, 32, SCREEN_H - 12, RGBA8(225, 238, 255, 245), 15, ftr);
+                ? vvpn_tr(VVPN_STR_FOOTER_TS)
+                : ((g_screen == 1) ? vvpn_tr(VVPN_STR_FOOTER_WG) : vvpn_tr(VVPN_STR_FOOTER_MAIN));
+            vita2d_font_draw_text(fnt_reg, 32, SCREEN_H - 12, RGBA8(225, 238, 255, 245), 14, ftr);
         }
 
         vita2d_end_drawing();

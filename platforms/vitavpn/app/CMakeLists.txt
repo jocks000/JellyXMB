@@ -14,7 +14,7 @@ include("${VITASDK}/share/vita.cmake" REQUIRED)
 
 set(VITA_APP_NAME "VitaVPN")
 set(VITA_TITLEID  "VVPN00001")
-set(VITA_VERSION  "01.10")
+set(VITA_VERSION  "01.20")
 
 set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../..")
 
@@ -27,12 +27,14 @@ add_executable(${PROJECT_NAME}
   "${ROOT_DIR}/third_party/cjson/cJSON.c"
   "${CMAKE_CURRENT_SOURCE_DIR}/../plugin/wg_core.c"
   "${CMAKE_CURRENT_SOURCE_DIR}/../plugin/ts_core.c"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../sdk/src/vitavpn_i18n.c"
 )
 
 target_include_directories(${PROJECT_NAME} PRIVATE
   "${ROOT_DIR}/third_party/qrcodegen"
   "${ROOT_DIR}/third_party/cjson"
   "${CMAKE_CURRENT_SOURCE_DIR}/../plugin"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../sdk/include"
 )
 
 target_link_libraries(${PROJECT_NAME}
