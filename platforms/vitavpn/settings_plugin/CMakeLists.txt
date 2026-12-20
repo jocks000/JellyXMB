@@ -25,6 +25,7 @@ target_link_libraries(${PROJECT_NAME}
   SceLibKernel_stub_weak
   SceIofilemgr_stub_weak
   SceKernelThreadMgr_stub_weak
+  SceAppMgr_stub_weak
 )
 
 set(VSELF_OUT "${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}.suprx")

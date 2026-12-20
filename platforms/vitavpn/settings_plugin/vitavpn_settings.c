@@ -1,3 +1,4 @@
+#include <psp2/appmgr.h>
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
 #include <psp2/kernel/clib.h>
@@ -7,8 +8,9 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#define VPN_DIR      "ux0:data/VitaVPN"
-#define VPN_CFG_PATH "ux0:data/VitaVPN/config.ini"
+#define VPN_DIR         "ux0:data/VitaVPN"
+#define VPN_CFG_PATH    "ux0:data/VitaVPN/config.ini"
+#define VPN_ACTION_PATH "ux0:data/VitaVPN/action.txt"
 
 typedef struct {
     int  enabled;
@@ -20,6 +22,7 @@ typedef struct {
     char server_port[12];
     char ts_ip[48];
     char ts_port[12];
+    char ts_user[64];
     char pv_ip[48];
     char pv_port[12];
     int  pv_mode;
@@ -41,16 +44,18 @@ typedef struct {
     int unk;
 } SceRegMgrKeysInfo;
 
-static SceUID g_hooks[8];
+static SceUID g_hooks[9];
 static SceUID g_core_modid = -1;
 static tai_hook_ref_t g_ref_load;
 static tai_hook_ref_t g_ref_unload;
 static tai_hook_ref_t g_ref_xml;
+static tai_hook_ref_t g_ref_init_funcs;
 static tai_hook_ref_t g_ref_get_int;
 static tai_hook_ref_t g_ref_set_int;
 static tai_hook_ref_t g_ref_get_str;
 static tai_hook_ref_t g_ref_set_str;
 static tai_hook_ref_t g_ref_key_info;
+static int (*g_orig_on_button)(const char *id, int a2, void *a3) = NULL;
 
 static VpnSetCfg g_cfg;
 static char g_xml_buf[16384];
@@ -66,6 +71,8 @@ static const char g_vpn_xml_snippet[] =
     "        <list_item id=\"id_vitavpn_p4\" title=\"WireGuard (.conf)\" value=\"4\"/>\n"
     "      </list>\n"
     "      <setting_list id=\"id_vitavpn_ts\" title=\"Parametres Tailscale\" icon=\"tex_spanner\">\n"
+    "        <button id=\"id_vitavpn_ts_oauth\" title=\"Connexion Google / GitHub / Apple\" description=\"Ouvre la connexion OAuth Tailscale (QR Code)\" icon=\"tex_spanner\"/>\n"
+    "        <text_field id=\"id_vitavpn_ts_user\" key=\"/CONFIG/VITAVPN/ts_user\" title=\"Compte Tailscale\" icon=\"tex_spanner\" max_length=\"60\"/>\n"
     "        <text_field id=\"id_vitavpn_ts_ip\" key=\"/CONFIG/VITAVPN/ts_ip\" title=\"IP du Bridge PC Tailscale\" icon=\"tex_spanner\" max_length=\"45\"/>\n"
     "        <text_field id=\"id_vitavpn_ts_port\" key=\"/CONFIG/VITAVPN/ts_port\" title=\"Port Tailscale (defaut 1055)\" icon=\"tex_spanner\" keyboard_type=\"extended_numeral\" max_length=\"5\"/>\n"
     "      </setting_list>\n"
@@ -160,6 +167,7 @@ static void cfg_defaults(void) {
     g_cfg.installed_vpns = 3;
     scpy(g_cfg.ts_ip, sizeof(g_cfg.ts_ip), "192.168.1.100");
     scpy(g_cfg.ts_port, sizeof(g_cfg.ts_port), "1055");
+    scpy(g_cfg.ts_user, sizeof(g_cfg.ts_user), "(non connecte)");
     scpy(g_cfg.pv_ip, sizeof(g_cfg.pv_ip), "192.168.1.100");
     scpy(g_cfg.pv_port, sizeof(g_cfg.pv_port), "8888");
     g_cfg.pv_mode = 1;
@@ -194,6 +202,7 @@ static void cfg_load(void) {
         else if (seq(k, "installed_vpns")) g_cfg.installed_vpns = parse_int(v);
         else if (seq(k, "ts_ip")) scpy(g_cfg.ts_ip, sizeof(g_cfg.ts_ip), v);
         else if (seq(k, "ts_port")) scpy(g_cfg.ts_port, sizeof(g_cfg.ts_port), v);
+        else if (seq(k, "ts_user")) scpy(g_cfg.ts_user, sizeof(g_cfg.ts_user), v);
         else if (seq(k, "pv_ip")) scpy(g_cfg.pv_ip, sizeof(g_cfg.pv_ip), v);
         else if (seq(k, "pv_port")) scpy(g_cfg.pv_port, sizeof(g_cfg.pv_port), v);
         else if (seq(k, "pv_mode")) g_cfg.pv_mode = parse_int(v);
@@ -212,15 +221,15 @@ static void cfg_save(void) {
     sync_active_from_provider();
     sceIoMkdir("ux0:data", 0777);
     sceIoMkdir(VPN_DIR, 0777);
-    char out[1536];
+    char out[1600];
     int len = sceClibSnprintf(out, sizeof(out),
         "enabled=%d\nprovider=%d\nmode=%d\nbypass_lan=%d\ninstalled_vpns=%d\n"
         "server_ip=%s\nserver_port=%s\nusername=%s\npassword=%s\n"
-        "ts_ip=%s\nts_port=%s\npv_ip=%s\npv_port=%s\npv_mode=%d\npv_user=%s\npv_pass=%s\n"
+        "ts_ip=%s\nts_port=%s\nts_user=%s\npv_ip=%s\npv_port=%s\npv_mode=%d\npv_user=%s\npv_pass=%s\n"
         "custom_ip=%s\ncustom_port=%s\ncustom_user=%s\ncustom_pass=%s\nprofile_name=%s\n",
         g_cfg.enabled, g_cfg.provider, g_cfg.mode, g_cfg.bypass_lan, g_cfg.installed_vpns,
         g_cfg.server_ip, g_cfg.server_port, g_cfg.username, g_cfg.password,
-        g_cfg.ts_ip, g_cfg.ts_port, g_cfg.pv_ip, g_cfg.pv_port, g_cfg.pv_mode, g_cfg.pv_user, g_cfg.pv_pass,
+        g_cfg.ts_ip, g_cfg.ts_port, g_cfg.ts_user, g_cfg.pv_ip, g_cfg.pv_port, g_cfg.pv_mode, g_cfg.pv_user, g_cfg.pv_pass,
         g_cfg.custom_ip, g_cfg.custom_port, g_cfg.custom_user, g_cfg.custom_pass, g_cfg.profile_name);
     if (len <= 0) return;
     SceUID fd = sceIoOpen(VPN_CFG_PATH, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777);
@@ -228,6 +237,38 @@ static void cfg_save(void) {
         sceIoWrite(fd, out, (SceSize)len);
         sceIoClose(fd);
     }
+}
+
+static int on_button_event_patched(const char *id, int a2, void *a3) {
+    if (id && seq(id, "id_vitavpn_ts_oauth")) {
+        sceIoMkdir("ux0:data", 0777);
+        sceIoMkdir(VPN_DIR, 0777);
+        SceUID fd = sceIoOpen(VPN_ACTION_PATH, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777);
+        if (fd >= 0) {
+            sceIoWrite(fd, "ts_oauth", 8);
+            sceIoClose(fd);
+        }
+        if (sceAppMgrLaunchAppByUri(0x20000, "psgm:play?titleid=VVPN00001") < 0) {
+            sceAppMgrLaunchAppByUri(0x20000, "https://login.tailscale.com/start");
+        }
+        return 0;
+    }
+    return g_orig_on_button ? g_orig_on_button(id, a2, a3) : 0;
+}
+
+static int init_plugin_funcs_patched(void *a1, int a2, uint32_t *funcs) {
+    int res = TAI_CONTINUE(int, g_ref_init_funcs, a1, a2, funcs);
+    if (a1 && funcs) {
+        const char *plugin = (const char *)((uint32_t *)a1)[1];
+        if (plugin && (sceClibStrncmp(plugin, "network_settings_plugin", 23) == 0 ||
+                       sceClibStrncmp(plugin, "net_settings_plugin", 19) == 0)) {
+            if (funcs[6] && funcs[6] != (uint32_t)on_button_event_patched) {
+                g_orig_on_button = (int (*)(const char *, int, void *))funcs[6];
+                funcs[6] = (uint32_t)on_button_event_patched;
+            }
+        }
+    }
+    return res;
 }
 
 static int get_key_int_patched(const char *category, const char *name, int *value) {
@@ -267,6 +308,7 @@ static int get_key_str_patched(const char *category, const char *name, char *str
             cfg_load();
             if (seq(name, "ts_ip")) scpy(string, (size_t)length, g_cfg.ts_ip);
             else if (seq(name, "ts_port")) scpy(string, (size_t)length, g_cfg.ts_port);
+            else if (seq(name, "ts_user")) scpy(string, (size_t)length, g_cfg.ts_user);
             else if (seq(name, "pv_ip")) scpy(string, (size_t)length, g_cfg.pv_ip);
             else if (seq(name, "pv_port")) scpy(string, (size_t)length, g_cfg.pv_port);
             else if (seq(name, "pv_user")) scpy(string, (size_t)length, g_cfg.pv_user);
@@ -289,7 +331,8 @@ static int set_key_str_patched(const char *category, const char *name, const cha
             else if (seq(name, "ts_port")) {
                 int p = parse_int(string);
                 if (p > 0 && p <= 65535) scpy(g_cfg.ts_port, sizeof(g_cfg.ts_port), string);
-            } else if (seq(name, "pv_ip")) scpy(g_cfg.pv_ip, sizeof(g_cfg.pv_ip), string);
+            } else if (seq(name, "ts_user")) scpy(g_cfg.ts_user, sizeof(g_cfg.ts_user), string);
+            else if (seq(name, "pv_ip")) scpy(g_cfg.pv_ip, sizeof(g_cfg.pv_ip), string);
             else if (seq(name, "pv_port")) {
                 int p = parse_int(string);
                 if (p > 0 && p <= 65535) scpy(g_cfg.pv_port, sizeof(g_cfg.pv_port), string);
@@ -355,23 +398,25 @@ static int load_xml_patched(int a1, void *xml_buf, int xml_size, int a4) {
 
 static void release_core_hooks(void) {
     if (g_hooks[2] >= 0) { taiHookRelease(g_hooks[2], g_ref_xml); g_hooks[2] = -1; }
-    if (g_hooks[3] >= 0) { taiHookRelease(g_hooks[3], g_ref_get_int); g_hooks[3] = -1; }
-    if (g_hooks[4] >= 0) { taiHookRelease(g_hooks[4], g_ref_set_int); g_hooks[4] = -1; }
-    if (g_hooks[5] >= 0) { taiHookRelease(g_hooks[5], g_ref_get_str); g_hooks[5] = -1; }
-    if (g_hooks[6] >= 0) { taiHookRelease(g_hooks[6], g_ref_set_str); g_hooks[6] = -1; }
-    if (g_hooks[7] >= 0) { taiHookRelease(g_hooks[7], g_ref_key_info); g_hooks[7] = -1; }
+    if (g_hooks[3] >= 0) { taiHookRelease(g_hooks[3], g_ref_init_funcs); g_hooks[3] = -1; }
+    if (g_hooks[4] >= 0) { taiHookRelease(g_hooks[4], g_ref_get_int); g_hooks[4] = -1; }
+    if (g_hooks[5] >= 0) { taiHookRelease(g_hooks[5], g_ref_set_int); g_hooks[5] = -1; }
+    if (g_hooks[6] >= 0) { taiHookRelease(g_hooks[6], g_ref_get_str); g_hooks[6] = -1; }
+    if (g_hooks[7] >= 0) { taiHookRelease(g_hooks[7], g_ref_set_str); g_hooks[7] = -1; }
+    if (g_hooks[8] >= 0) { taiHookRelease(g_hooks[8], g_ref_key_info); g_hooks[8] = -1; }
 }
 
 static SceUID load_start_mod_patched(char *path, SceSize args, void *argp, int flags, SceKernelLMOption *option, int *status) {
     SceUID ret = TAI_CONTINUE(SceUID, g_ref_load, path, args, argp, flags, option, status);
     if (ret >= 0 && path && sceClibStrncmp(path, "vs0:app/NPXS10015/system_settings_core.suprx", 44) == 0) {
         g_core_modid = ret;
-        g_hooks[2] = taiHookFunctionImport(&g_ref_xml,      "SceSettings",           0x3D643CE8, 0x19FE55A8, load_xml_patched);
-        g_hooks[3] = taiHookFunctionImport(&g_ref_get_int,  "SceSystemSettingsCore", 0xC436F916, 0x16DDF3DC, get_key_int_patched);
-        g_hooks[4] = taiHookFunctionImport(&g_ref_set_int,  "SceSystemSettingsCore", 0xC436F916, 0xD72EA399, set_key_int_patched);
-        g_hooks[5] = taiHookFunctionImport(&g_ref_get_str,  "SceSystemSettingsCore", 0xC436F916, 0xE188382F, get_key_str_patched);
-        g_hooks[6] = taiHookFunctionImport(&g_ref_set_str,  "SceSystemSettingsCore", 0xC436F916, 0x41D320C5, set_key_str_patched);
-        g_hooks[7] = taiHookFunctionImport(&g_ref_key_info, "SceSystemSettingsCore", 0xC436F916, 0x58421DD1, get_keys_info_patched);
+        g_hooks[2] = taiHookFunctionImport(&g_ref_xml,        "SceSettings",           0x3D643CE8, 0x19FE55A8, load_xml_patched);
+        g_hooks[3] = taiHookFunctionImport(&g_ref_init_funcs, "SceSettings",           0x4D9A9DD0, 0xF5354FEF, init_plugin_funcs_patched);
+        g_hooks[4] = taiHookFunctionImport(&g_ref_get_int,    "SceSystemSettingsCore", 0xC436F916, 0x16DDF3DC, get_key_int_patched);
+        g_hooks[5] = taiHookFunctionImport(&g_ref_set_int,    "SceSystemSettingsCore", 0xC436F916, 0xD72EA399, set_key_int_patched);
+        g_hooks[6] = taiHookFunctionImport(&g_ref_get_str,    "SceSystemSettingsCore", 0xC436F916, 0xE188382F, get_key_str_patched);
+        g_hooks[7] = taiHookFunctionImport(&g_ref_set_str,    "SceSystemSettingsCore", 0xC436F916, 0x41D320C5, set_key_str_patched);
+        g_hooks[8] = taiHookFunctionImport(&g_ref_key_info,   "SceSystemSettingsCore", 0xC436F916, 0x58421DD1, get_keys_info_patched);
     }
     return ret;
 }
@@ -389,7 +434,7 @@ int _start(SceSize argc, const void *args) __attribute__((weak, alias("module_st
 int module_start(SceSize argc, const void *args) {
     (void)argc;
     (void)args;
-    for (int i = 0; i < 8; i++) g_hooks[i] = -1;
+    for (int i = 0; i < 9; i++) g_hooks[i] = -1;
     cfg_load();
     g_hooks[0] = taiHookFunctionImport(&g_ref_load,   "SceSettings", 0xCAE9ACE6, 0x2DCC4AFA, load_start_mod_patched);
     g_hooks[1] = taiHookFunctionImport(&g_ref_unload, "SceSettings", 0xCAE9ACE6, 0x2415F8A4, stop_unload_mod_patched);

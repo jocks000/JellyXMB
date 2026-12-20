@@ -1,15 +1,20 @@
 import http.server
 import json
+import re
 import select
 import socket
 import struct
 import subprocess
 import sys
 import threading
+import time
 
 SOCKS_PORT = 1055
 API_PORT = 10551
 DISCOVER_PORT = 10550
+
+g_auth_url = ""
+g_auth_lock = threading.Lock()
 
 def recv_exact(sock, n):
     buf = bytearray()
@@ -93,7 +98,7 @@ def run_socks_server():
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind(("0.0.0.0", SOCKS_PORT))
     srv.listen(64)
-    print(f"[VitaScale Bridge] SOCKS5 listening on 0.0.0.0:{SOCKS_PORT}", flush=True)
+    print(f"[VitaVPN Bridge] SOCKS5 listening on 0.0.0.0:{SOCKS_PORT}", flush=True)
     while True:
         c, a = srv.accept()
         threading.Thread(target=handle_socks5, args=(c, a), daemon=True).start()
@@ -102,16 +107,82 @@ def run_udp_discovery():
     u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     u.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     u.bind(("0.0.0.0", DISCOVER_PORT))
-    print(f"[VitaScale Bridge] UDP discovery listening on 0.0.0.0:{DISCOVER_PORT}", flush=True)
+    print(f"[VitaVPN Bridge] UDP discovery listening on 0.0.0.0:{DISCOVER_PORT}", flush=True)
     while True:
         try:
             data, a = u.recvfrom(256)
-            if data.startswith(b"VITASCALE_DISCOVER"):
+            if data.startswith(b"VITASCALE_DISCOVER") or data.startswith(b"VITAVPN_DISCOVER"):
                 reply = f"VITASCALE_OK:{SOCKS_PORT}:{API_PORT}".encode("ascii")
                 u.sendto(reply, a)
                 print(f"[DISCOVER] Replied to PS Vita at {a[0]}:{a[1]}", flush=True)
         except Exception:
             pass
+
+def get_tailscale_status():
+    global g_auth_url
+    info = {
+        "logged_in": False,
+        "state": "Unknown",
+        "user": "",
+        "tailnet": "",
+        "ip": "",
+        "auth_url": "",
+        "peer_count": 0
+    }
+    try:
+        out = subprocess.check_output(["tailscale", "status", "--json"], stderr=subprocess.DEVNULL, timeout=5)
+        st = json.loads(out.decode("utf-8", "replace"))
+        state = st.get("BackendState", "Unknown")
+        info["state"] = state
+        info["logged_in"] = (state == "Running")
+        auth_url = st.get("AuthURL") or ""
+        with g_auth_lock:
+            if auth_url:
+                g_auth_url = auth_url
+            elif info["logged_in"]:
+                g_auth_url = ""
+            info["auth_url"] = auth_url or g_auth_url
+        ct = st.get("CurrentTailnet") or {}
+        info["tailnet"] = ct.get("Name", "")
+        sn = st.get("Self") or {}
+        ips = sn.get("TailscaleIPs") or []
+        info["ip"] = ips[0] if ips else ""
+        uid = str(sn.get("UserID", ""))
+        u = (st.get("User") or {}).get(uid, {})
+        info["user"] = u.get("LoginName") or u.get("DisplayName") or info["tailnet"]
+        peers = st.get("Peer") or {}
+        info["peer_count"] = len(peers) + (1 if info["ip"] else 0)
+    except Exception:
+        pass
+    return info
+
+def trigger_tailscale_oauth(force_reauth=False):
+    global g_auth_url
+    def _worker():
+        global g_auth_url
+        cmd = ["tailscale", "up", "--force-reauth"] if force_reauth else ["tailscale", "up"]
+        try:
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            t0 = time.time()
+            while time.time() - t0 < 20:
+                line = proc.stdout.readline()
+                if not line:
+                    break
+                m = re.search(r"https://login\.tailscale\.com/\S+", line)
+                if m:
+                    with g_auth_lock:
+                        g_auth_url = m.group(0).strip()
+                    print(f"[OAUTH] Tailscale Login URL: {g_auth_url}", flush=True)
+                    break
+        except Exception:
+            pass
+    threading.Thread(target=_worker, daemon=True).start()
+    for _ in range(20):
+        st = get_tailscale_status()
+        if st["auth_url"]:
+            return st
+        time.sleep(0.25)
+    return get_tailscale_status()
 
 def get_tailscale_peers():
     devices = []
@@ -146,28 +217,46 @@ def get_tailscale_peers():
         pass
     return {"devices": devices}
 
-class PeersHandler(http.server.BaseHTTPRequestHandler):
+class BridgeHandler(http.server.BaseHTTPRequestHandler):
+    def send_json(self, obj):
+        payload = json.dumps(obj).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
     def do_GET(self):
         if self.path.startswith("/peers"):
-            payload = json.dumps(get_tailscale_peers()).encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(payload)))
-            self.end_headers()
-            self.wfile.write(payload)
+            self.send_json(get_tailscale_peers())
+        elif self.path.startswith("/tailscale/status"):
+            self.send_json(get_tailscale_status())
+        elif self.path.startswith("/tailscale/login"):
+            force = ("force=1" in self.path)
+            st = get_tailscale_status()
+            if force or not st["logged_in"]:
+                st = trigger_tailscale_oauth(force_reauth=force)
+            self.send_json(st)
+        elif self.path.startswith("/tailscale/logout"):
+            try:
+                subprocess.run(["tailscale", "logout"], stderr=subprocess.DEVNULL, stdout=subprocess.DEVNULL, timeout=5)
+            except Exception:
+                pass
+            with g_auth_lock:
+                global g_auth_url
+                g_auth_url = ""
+            self.send_json(get_tailscale_status())
         else:
-            self.send_response(200)
-            self.end_headers()
-            self.wfile.write(b"VitaScale Bridge OK")
+            self.send_json({"ok": True})
 
     def log_message(self, format, *args):
         return
 
 def main():
     threading.Thread(target=run_udp_discovery, daemon=True).start()
-    api = http.server.ThreadingHTTPServer(("0.0.0.0", API_PORT), PeersHandler)
+    api = http.server.ThreadingHTTPServer(("0.0.0.0", API_PORT), BridgeHandler)
     threading.Thread(target=api.serve_forever, daemon=True).start()
-    print(f"[VitaScale Bridge] Tailnet Peers API on 0.0.0.0:{API_PORT}/peers", flush=True)
+    print(f"[VitaVPN Bridge] Tailscale OAuth & Status API on 0.0.0.0:{API_PORT}", flush=True)
     run_socks_server()
 
 if __name__ == "__main__":
