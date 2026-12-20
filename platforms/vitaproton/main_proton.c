@@ -2,6 +2,7 @@
 #include <psp2/apputil.h>
 #include <psp2/common_dialog.h>
 #include <psp2/ctrl.h>
+#include <psp2/display.h>
 #include <psp2/ime_dialog.h>
 #include <psp2/io/dirent.h>
 #include <psp2/io/fcntl.h>
@@ -41,6 +42,8 @@ unsigned int sceUserMainThreadStackSize = 1 * 1024 * 1024;
 #define VPN_LOG_PATH "ux0:data/VitaVPN/last_tunnel.txt"
 #define PLUGIN_SRC "app0:plugin/vitavpn.suprx"
 #define PLUGIN_DST "ur0:tai/vitavpn.suprx"
+#define SET_PLUGIN_SRC "app0:plugin/vitavpn_settings.suprx"
+#define SET_PLUGIN_DST "ur0:tai/vitavpn_settings.suprx"
 #define TAI_CFG "ur0:tai/config.txt"
 #define TAI_BAK "ur0:tai/config.txt.bak"
 
@@ -372,48 +375,53 @@ static bool install_tai_plugin(void) {
         set_status(0xFF7075FF, "Failed to write ur0:tai/vitavpn.suprx");
         return false;
     }
+    copy_file_bin(SET_PLUGIN_SRC, SET_PLUGIN_DST);
     char *cfg = read_text_file(TAI_CFG, NULL);
-    if (cfg && strstr(cfg, "vitavpn.suprx") != NULL) {
-        free(cfg);
-        refresh_plugin_status();
-        set_status(0xFF85E8A8, "Updated ur0:tai/vitavpn.suprx (already registered in config.txt)");
-        return true;
-    }
-    if (cfg) write_text_file(TAI_BAK, cfg);
+    if (cfg && !file_exists(TAI_BAK)) write_text_file(TAI_BAK, cfg);
     size_t old_len = cfg ? strlen(cfg) : 0;
-    char *ncfg = (char *)malloc(old_len + 256);
+    char *ncfg = (char *)calloc(1, old_len + 512);
     if (!ncfg) { free(cfg); return false; }
-    char *pos = cfg ? strstr(cfg, "*ALL") : NULL;
-    if (pos) {
-        char *eol = strchr(pos, '\n');
-        size_t prefix_len = eol ? (size_t)(eol - cfg + 1) : old_len;
-        memcpy(ncfg, cfg, prefix_len);
-        size_t off = prefix_len;
-        if (!eol) ncfg[off++] = '\n';
-        const char *ins = "ur0:tai/vitavpn.suprx\n";
-        memcpy(ncfg + off, ins, strlen(ins));
-        off += strlen(ins);
-        if (eol) {
-            size_t rest = old_len - prefix_len;
-            memcpy(ncfg + off, eol + 1, rest);
-            off += rest;
+    bool ins_all = false, ins_set = false;
+    if (cfg) {
+        char *p = cfg;
+        while (*p) {
+            char *line = p;
+            while (*p && *p != '\n') p++;
+            bool had_nl = (*p == '\n');
+            if (had_nl) *p++ = '\0';
+            if (strstr(line, "vitavpn.suprx") != NULL || strstr(line, "vitavpn_settings.suprx") != NULL) continue;
+            strcat(ncfg, line);
+            if (had_nl) strcat(ncfg, "\n");
+            if (!ins_all && strncmp(line, "*ALL", 4) == 0 && (line[4] == '\0' || line[4] == '\r' || line[4] == ' ')) {
+                strcat(ncfg, PLUGIN_DST "\n");
+                ins_all = true;
+            }
+            if (!ins_set && strncmp(line, "*NPXS10015", 10) == 0 && (line[10] == '\0' || line[10] == '\r' || line[10] == ' ')) {
+                strcat(ncfg, SET_PLUGIN_DST "\n");
+                ins_set = true;
+            }
         }
-        ncfg[off] = '\0';
-    } else {
-        snprintf(ncfg, old_len + 256, "%s%s*ALL\nur0:tai/vitavpn.suprx\n",
-            cfg ? cfg : "", (cfg && old_len > 0 && cfg[old_len - 1] != '\n') ? "\n" : "");
+        free(cfg);
+    }
+    if (!ins_all) {
+        if (ncfg[0] && ncfg[strlen(ncfg) - 1] != '\n') strcat(ncfg, "\n");
+        strcat(ncfg, "*ALL\n" PLUGIN_DST "\n");
+    }
+    if (!ins_set) {
+        if (ncfg[0] && ncfg[strlen(ncfg) - 1] != '\n') strcat(ncfg, "\n");
+        strcat(ncfg, "*NPXS10015\n" SET_PLUGIN_DST "\n");
     }
     bool ok = write_text_file(TAI_CFG, ncfg);
     free(ncfg);
-    free(cfg);
     refresh_plugin_status();
-    if (ok) set_status(0xFF85E8A8, "Installed vitavpn.suprx! Press START to reboot PS Vita.");
+    if (ok) set_status(0xFF85E8A8, "Installed VitaVPN + Settings->Network->VPN! Press START to reboot.");
     else set_status(0xFF7075FF, "Error writing ur0:tai/config.txt");
     return ok;
 }
 
 static bool uninstall_tai_plugin(void) {
     sceIoRemove(PLUGIN_DST);
+    sceIoRemove(SET_PLUGIN_DST);
     char *cfg = read_text_file(TAI_CFG, NULL);
     if (cfg) {
         char *out = (char *)malloc(strlen(cfg) + 4);
@@ -428,7 +436,7 @@ static bool uninstall_tai_plugin(void) {
                 size_t cp = len < sizeof(line) - 1 ? len : sizeof(line) - 1;
                 memcpy(line, p, cp);
                 line[cp] = '\0';
-                if (strstr(line, "vitavpn.suprx") == NULL) {
+                if (strstr(line, "vitavpn.suprx") == NULL && strstr(line, "vitavpn_settings.suprx") == NULL) {
                     memcpy(out + off, p, len);
                     off += len;
                     out[off] = '\0';
@@ -443,7 +451,7 @@ static bool uninstall_tai_plugin(void) {
     g_cfg.enabled = 0;
     cfg_save();
     refresh_plugin_status();
-    set_status(0xFFD8B0FF, "Uninstalled vitavpn.suprx from ur0:tai/");
+    set_status(0xFFD8B0FF, "Uninstalled VitaVPN + Settings VPN plugin from ur0:tai/");
     return true;
 }
 
@@ -1059,8 +1067,11 @@ int main(void) {
         vita2d_swap_buffers();
     }
 
+    vita2d_wait_rendering_done();
+    sceDisplayWaitVblankStart();
     if (g_f_bold && g_f_bold != g_f_reg) vita2d_free_font(g_f_bold);
     if (g_f_reg) vita2d_free_font(g_f_reg);
+    vita2d_wait_rendering_done();
     vita2d_fini();
     curl_global_cleanup();
     if (g_net_mem) { sceNetCtlTerm(); sceNetTerm(); free(g_net_mem); }

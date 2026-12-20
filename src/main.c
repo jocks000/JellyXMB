@@ -10,6 +10,7 @@
 #include <psp2/apputil.h>
 #include <psp2/common_dialog.h>
 #include <psp2/ctrl.h>
+#include <psp2/display.h>
 #include <psp2/kernel/processmgr.h>
 #include <stdlib.h>
 #include <string.h>
@@ -65,10 +66,13 @@ int main(void) {
         free(xmb);
     }
 
+    vita2d_wait_rendering_done();
+    sceDisplayWaitVblankStart();
     jellyfin_net_shutdown();
     audio_shutdown();
     bg_shutdown();
     assets_unload(&assets);
+    vita2d_wait_rendering_done();
     vita2d_fini();
     sceAppUtilShutdown();
 

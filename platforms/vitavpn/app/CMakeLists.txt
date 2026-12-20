@@ -63,6 +63,7 @@ add_custom_command(
   OUTPUT "${VPK_OUT}"
   COMMAND "${VITA_PACK_VPK}" -s "${VPK_SFO}" -b "${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}.self"
     -a "${CMAKE_CURRENT_SOURCE_DIR}/../plugin/build/vitavpn.suprx=plugin/vitavpn.suprx"
+    -a "${CMAKE_CURRENT_SOURCE_DIR}/../settings_plugin/build/vitavpn_settings.suprx=plugin/vitavpn_settings.suprx"
     -a "${ROOT_DIR}/assets/fonts/xmb_regular.ttf=assets/fonts/xmb_regular.ttf"
     -a "${ROOT_DIR}/assets/fonts/xmb_bold.ttf=assets/fonts/xmb_bold.ttf"
     -a "${CMAKE_CURRENT_SOURCE_DIR}/sce_sys/icon0.png=sce_sys/icon0.png"
