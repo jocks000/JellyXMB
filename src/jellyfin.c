@@ -317,6 +317,7 @@ static long http_request_scenet(const VitaFinConfig *cfg, const char *method, co
         "Host: %s:%d\r\n"
         "%s\r\n"
         "Accept: application/json\r\n"
+        "Accept-Encoding: identity\r\n"
         "Connection: close\r\n",
         method, req_path, host, port, auth_hdr);
     if (cfg->access_token[0]) {
@@ -357,7 +358,10 @@ static long http_request_scenet(const VitaFinConfig *cfg, const char *method, co
                 if (cl && cl < eoh) content_len = atol(cl + 15);
                 char *te = strstr((char *)raw.data, "Transfer-Encoding:");
                 if (!te) te = strstr((char *)raw.data, "transfer-encoding:");
-                if (te && te < eoh && (strstr(te, "chunked") != NULL)) chunked = true;
+                if (te && te < eoh) {
+                    char *chk = strstr(te, "chunked");
+                    if (chk && chk < eoh) chunked = true;
+                }
             }
         }
         if (hdr_end >= 0 && content_len >= 0 && (long)(raw.size - (size_t)hdr_end) >= content_len) {

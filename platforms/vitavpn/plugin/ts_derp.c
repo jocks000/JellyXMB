@@ -375,25 +375,14 @@ int ts_tls13_read_exact(TsTls13 *t, uint8_t *out, size_t len) {
             continue;
         }
         uint8_t rtype = 0;
-        int rl = tls_read_record(t, &rtype, g_tls_rec, 4096);
+        int rl = tls_read_record(t, &rtype, g_tls_rec, sizeof(g_tls_rec));
         if (rl < 0) return -1;
         if (rtype == 22) continue;
         if (rtype == 21) return -2;
         if (rtype != 23 || rl == 0) continue;
-        if ((size_t)rl <= sizeof(t->rx_buf)) {
-            dcpy(t->rx_buf, g_tls_rec, (size_t)rl);
-            t->rx_off = 0;
-            t->rx_len = (size_t)rl;
-        } else {
-            size_t take = (len - got < (size_t)rl) ? (len - got) : (size_t)rl;
-            dcpy(out + got, g_tls_rec, take);
-            got += take;
-            size_t rem = (size_t)rl - take;
-            if (rem > sizeof(t->rx_buf)) rem = sizeof(t->rx_buf);
-            dcpy(t->rx_buf, g_tls_rec + take, rem);
-            t->rx_off = 0;
-            t->rx_len = rem;
-        }
+        dcpy(t->rx_buf, g_tls_rec, (size_t)rl);
+        t->rx_off = 0;
+        t->rx_len = (size_t)rl;
     }
     return 0;
 }

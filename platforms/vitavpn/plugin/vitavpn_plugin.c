@@ -32,7 +32,7 @@
 #define MAX_TRACKED_SOCKS    64
 #define MAX_WG_CONNS         4
 #define MAX_TS_PEERS         32
-#define WG_RX_BUF_SZ         16384
+#define WG_RX_BUF_SZ         32768
 
 #define TCP_FIN 0x01
 #define TCP_SYN 0x02

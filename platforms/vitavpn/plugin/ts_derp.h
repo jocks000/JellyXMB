@@ -16,7 +16,7 @@ typedef struct {
     uint64_t    c_seq;
     uint64_t    s_seq;
     int         encrypted;
-    uint8_t     rx_buf[2048];
+    uint8_t     rx_buf[16384];
     size_t      rx_off;
     size_t      rx_len;
 } TsTls13;
