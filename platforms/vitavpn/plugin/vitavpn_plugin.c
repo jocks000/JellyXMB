@@ -6,6 +6,7 @@
 #include <psp2/kernel/processmgr.h>
 #include <psp2/net/net.h>
 #include <psp2/rtc.h>
+#include <psp2/sysmodule.h>
 #include <taihen.h>
 
 #include <stdint.h>
@@ -14,6 +15,8 @@
 #include "wg_core.h"
 #include "ts_derp.h"
 
+#define SCESYSMOD_LIB_NID    0x03FCF19Du
+#define SCESYSMOD_LOAD_NID   0x79A0160Au
 #define SCENET_LIB_NID       0x6BF8B2A2u
 #define SCENET_SOCKET_NID    0xF084FCE3u
 #define SCENET_CONNECT_NID   0x11E5B6F6u
@@ -80,11 +83,13 @@ typedef struct {
     char     derp_host[40];
 } TsPeer;
 
+static SceUID g_hook_sysmod  = -1;
 static SceUID g_hook_socket  = -1;
 static SceUID g_hook_connect = -1;
 static SceUID g_hook_send    = -1;
 static SceUID g_hook_recv    = -1;
 static SceUID g_hook_close   = -1;
+static tai_hook_ref_t g_ref_sysmod;
 static tai_hook_ref_t g_ref_socket;
 static tai_hook_ref_t g_ref_connect;
 static tai_hook_ref_t g_ref_send;
@@ -924,6 +929,30 @@ static int hook_sceNetConnect(int s, const SceNetSockaddr *addr, unsigned int ad
     return 0;
 }
 
+static void install_net_hooks(void) {
+    if (g_hook_connect >= 0) return;
+    g_hook_socket  = taiHookFunctionExport(&g_ref_socket,  "SceNet", SCENET_LIB_NID, SCENET_SOCKET_NID,  hook_sceNetSocket);
+    g_hook_connect = taiHookFunctionExport(&g_ref_connect, "SceNet", SCENET_LIB_NID, SCENET_CONNECT_NID, hook_sceNetConnect);
+    g_hook_send    = taiHookFunctionExport(&g_ref_send,    "SceNet", SCENET_LIB_NID, SCENET_SEND_NID,    hook_sceNetSend);
+    g_hook_recv    = taiHookFunctionExport(&g_ref_recv,    "SceNet", SCENET_LIB_NID, SCENET_RECV_NID,    hook_sceNetRecv);
+    g_hook_close   = taiHookFunctionExport(&g_ref_close,   "SceNet", SCENET_LIB_NID, SCENET_CLOSE_NID,   hook_sceNetSocketClose);
+    if (g_hook_connect < 0) {
+        g_hook_socket  = taiHookFunctionImport(&g_ref_socket,  TAI_MAIN_MODULE, SCENET_LIB_NID, SCENET_SOCKET_NID,  hook_sceNetSocket);
+        g_hook_connect = taiHookFunctionImport(&g_ref_connect, TAI_MAIN_MODULE, SCENET_LIB_NID, SCENET_CONNECT_NID, hook_sceNetConnect);
+        g_hook_send    = taiHookFunctionImport(&g_ref_send,    TAI_MAIN_MODULE, SCENET_LIB_NID, SCENET_SEND_NID,    hook_sceNetSend);
+        g_hook_recv    = taiHookFunctionImport(&g_ref_recv,    TAI_MAIN_MODULE, SCENET_LIB_NID, SCENET_RECV_NID,    hook_sceNetRecv);
+        g_hook_close   = taiHookFunctionImport(&g_ref_close,   TAI_MAIN_MODULE, SCENET_LIB_NID, SCENET_CLOSE_NID,   hook_sceNetSocketClose);
+    }
+}
+
+static int hook_sceSysmoduleLoadModule(SceSysmoduleModuleId id) {
+    int r = TAI_CONTINUE(int, g_ref_sysmod, id);
+    if (r >= 0 && id == SCE_SYSMODULE_NET) {
+        install_net_hooks();
+    }
+    return r;
+}
+
 int _start(SceSize args, const void *argp) __attribute__((weak, alias("module_start")));
 
 int module_start(SceSize args, const void *argp) {
@@ -940,11 +969,8 @@ int module_start(SceSize args, const void *argp) {
         }
     }
 
-    g_hook_socket  = taiHookFunctionImport(&g_ref_socket,  TAI_MAIN_MODULE, SCENET_LIB_NID, SCENET_SOCKET_NID,  hook_sceNetSocket);
-    g_hook_connect = taiHookFunctionImport(&g_ref_connect, TAI_MAIN_MODULE, SCENET_LIB_NID, SCENET_CONNECT_NID, hook_sceNetConnect);
-    g_hook_send    = taiHookFunctionImport(&g_ref_send,    TAI_MAIN_MODULE, SCENET_LIB_NID, SCENET_SEND_NID,    hook_sceNetSend);
-    g_hook_recv    = taiHookFunctionImport(&g_ref_recv,    TAI_MAIN_MODULE, SCENET_LIB_NID, SCENET_RECV_NID,    hook_sceNetRecv);
-    g_hook_close   = taiHookFunctionImport(&g_ref_close,   TAI_MAIN_MODULE, SCENET_LIB_NID, SCENET_CLOSE_NID,   hook_sceNetSocketClose);
+    g_hook_sysmod = taiHookFunctionImport(&g_ref_sysmod, TAI_MAIN_MODULE, SCESYSMOD_LIB_NID, SCESYSMOD_LOAD_NID, hook_sceSysmoduleLoadModule);
+    install_net_hooks();
     return SCE_KERNEL_START_SUCCESS;
 }
 
@@ -952,6 +978,7 @@ int module_stop(SceSize args, const void *argp) {
     (void)args; (void)argp;
     if (g_wg_udp >= 0) { sceNetSocketClose(g_wg_udp); g_wg_udp = -1; }
     if (g_derp_sock >= 0) { sceNetSocketClose(g_derp_sock); g_derp_sock = -1; }
+    if (g_hook_sysmod  >= 0) taiHookRelease(g_hook_sysmod,  g_ref_sysmod);
     if (g_hook_connect >= 0) taiHookRelease(g_hook_connect, g_ref_connect);
     if (g_hook_send    >= 0) taiHookRelease(g_hook_send,    g_ref_send);
     if (g_hook_recv    >= 0) taiHookRelease(g_hook_recv,    g_ref_recv);
