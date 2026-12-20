@@ -8,6 +8,8 @@ Multi-platform **PlayStation 3 XMB (XrossMediaBar)** **Jellyfin** client + **PS 
 |---|---|---|
 | **PlayStation Vita** | Native C / VitaSDK (`720p`, `stb_image`, `sceAvPlayer` + `vita2d`, 7 languages) | [src/](src/), [CMakeLists.txt](CMakeLists.txt), [build.ps1](build.ps1) |
 | **VitaVPN (PS Vita)** | taiHEN `vitavpn.suprx` system-wide `SceNet` SOCKS5 / HTTP CONNECT tunnel + `.VPK` Installer & Manager (`VVPN00001`) | [platforms/vitavpn/](platforms/vitavpn/) |
+| **VitaScale (PS Vita)** | Native **Tailscale** client (`VTSL00001`) — live Tailnet API devices, live DERP relay ping, SOCKS5 bridge + VitaFin auto-config | [platforms/vitascale/](platforms/vitascale/) |
+| **VitaProton (PS Vita)** | Native **ProtonVPN** client (`VPVN00001`) — `.conf` / `.ovpn` importer, Free/Plus/SecureCore directory, live IP/Geo check & taiHEN shield | [platforms/vitaproton/](platforms/vitaproton/) |
 | **Windows Native PC** | Native C / SDL2 / Cairo / mpv (`1080p`, 7 languages) | [platforms/pc-linux/](platforms/pc-linux/) |
 | **Linux Bootable ISO** | Debian 13 + KDE Plasma 6 live/installable `1080p` ISO (auto-fullscreen VitaFin + disk installer with EFI & user data partition) | [platforms/pc-linux/linux-iso/](platforms/pc-linux/linux-iso/) |
 | **Android TV** | Kotlin / Media3 ExoPlayer (`1080p`, Leanback D-pad XMB, 7 languages) | [platforms/android-tv/](platforms/android-tv/) |
