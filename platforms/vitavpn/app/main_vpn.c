@@ -27,6 +27,7 @@
 #include "ts_core.h"
 #include "wg_core.h"
 #include "vitavpn/i18n.h"
+#include "vitavpn/errors.h"
 
 unsigned int _newlib_heap_size_user = 32 * 1024 * 1024;
 int sceUserMainThreadStackSize = 1 * 1024 * 1024;
@@ -609,13 +610,13 @@ static int ts_auth_thread(SceSize args, void *argp) {
 
     SceNetInAddr ctrl_ip;
     if (g_ts_cancel || resolve_host_ipv4("controlplane.tailscale.com", &ctrl_ip) < 0) {
-        if (!g_ts_cancel) { g_ts_state = 4; snprintf(g_ts_msg, sizeof(g_ts_msg), "DNS impossible pour controlplane.tailscale.com (verifiez le Wi-Fi)."); }
+        if (!g_ts_cancel) { g_ts_state = 4; vvpn_err_format(VF_ERR_DNS_FAILED, "controlplane.tailscale.com", g_ts_msg, sizeof(g_ts_msg)); }
         g_ts_running = 0;
         return 0;
     }
 
     int s = sceNetSocket("ts_ctrl", SCE_NET_AF_INET, SCE_NET_SOCK_STREAM, 0);
-    if (s < 0) { g_ts_state = 4; snprintf(g_ts_msg, sizeof(g_ts_msg), "Erreur creation socket TCP."); g_ts_running = 0; return 0; }
+    if (s < 0) { g_ts_state = 4; vvpn_err_format(VF_ERR_SOCKET_CREATE, NULL, g_ts_msg, sizeof(g_ts_msg)); g_ts_running = 0; return 0; }
     g_ts_sock = s;
     int tmo = 400000;
     sceNetSetsockopt(s, SCE_NET_SOL_SOCKET, SCE_NET_SO_RCVTIMEO, &tmo, sizeof(tmo));
@@ -631,7 +632,7 @@ static int ts_auth_thread(SceSize args, void *argp) {
 
     if (sceNetConnect(s, (const SceNetSockaddr *)&sa, sizeof(sa)) < 0) {
         sceNetSocketClose(s); g_ts_sock = -1;
-        if (!g_ts_cancel) { g_ts_state = 4; snprintf(g_ts_msg, sizeof(g_ts_msg), "Connexion echouee vers controlplane.tailscale.com:80."); }
+        if (!g_ts_cancel) { g_ts_state = 4; vvpn_err_format(VF_ERR_TCP_CONNECT, "controlplane.tailscale.com:80", g_ts_msg, sizeof(g_ts_msg)); }
         g_ts_running = 0;
         return 0;
     }
@@ -641,7 +642,9 @@ static int ts_auth_thread(SceSize args, void *argp) {
     if (!nc || !resp_buf) {
         if (nc) free(nc);
         if (resp_buf) free(resp_buf);
-        sceNetSocketClose(s); g_ts_sock = -1; g_ts_state = 4; g_ts_running = 0;
+        sceNetSocketClose(s); g_ts_sock = -1; g_ts_state = 4;
+        vvpn_err_format(VF_ERR_SYS_OOM, NULL, g_ts_msg, sizeof(g_ts_msg));
+        g_ts_running = 0;
         return 0;
     }
 
@@ -669,7 +672,7 @@ static int ts_auth_thread(SceSize args, void *argp) {
     if (g_ts_cancel || strstr(hdr, "101") == NULL ||
         ts_noise_finish_handshake(nc, vita_ts_read, vita_ts_write, &s) < 0 ||
         ts_h2_init(nc) < 0) {
-        if (!g_ts_cancel) { g_ts_state = 4; snprintf(g_ts_msg, sizeof(g_ts_msg), "Handshake Noise_IK / HTTP2 refuse par Tailscale."); }
+        if (!g_ts_cancel) { g_ts_state = 4; vvpn_err_format(VF_ERR_VPN_TS_NOISE, NULL, g_ts_msg, sizeof(g_ts_msg)); }
         free(resp_buf); free(nc); sceNetSocketClose(s); g_ts_sock = -1; g_ts_running = 0;
         return 0;
     }
@@ -750,11 +753,13 @@ static int ts_auth_thread(SceSize args, void *argp) {
             snprintf(g_status, sizeof(g_status), "PS Vita enregistree sur Tailscale (%s) ! 100%% autonome, sans PC ni tel !", g_cfg.ts_self_ip);
         } else {
             g_ts_state = 4;
-            snprintf(g_ts_msg, sizeof(g_ts_msg), "Connecte, mais erreur /machine/map (HTTP %d, %d B). Reessayez (TRIANGLE).", hst, rl);
+            char md[32];
+            snprintf(md, sizeof(md), "HTTP %d", hst);
+            vvpn_err_format(VF_ERR_VPN_TS_MAP, md, g_ts_msg, sizeof(g_ts_msg));
         }
     } else if (!g_ts_cancel) {
         g_ts_state = 4;
-        snprintf(g_ts_msg, sizeof(g_ts_msg), "Authentification Tailscale interrompue ou expiree. Appuyez sur TRIANGLE.");
+        vvpn_err_format(VF_ERR_VPN_TS_AUTH, NULL, g_ts_msg, sizeof(g_ts_msg));
     }
 
     free(resp_buf);
@@ -836,7 +841,9 @@ static void test_ts_peer_handshake(void) {
         snprintf(g_status, sizeof(g_status), "DIRECT WIREGUARD OK -> %s (%s) en %llu ms ! 100%% autonome !", pr->name, pr->ts_ip, (unsigned long long)ms);
     } else {
         g_err = true;
-        snprintf(g_status, sizeof(g_status), "Pas de reponse UDP directe de %s (%s). Verifiez qu'il est en ligne / meme reseau.", pr->name, pr->ep1[0] ? pr->ep1 : "aucun EP");
+        char det[72];
+        snprintf(det, sizeof(det), "%s / %s", pr->name, pr->ep1[0] ? pr->ep1 : "DERP");
+        vvpn_err_format(VF_ERR_VPN_TS_PEER_UDP, det, g_status, sizeof(g_status));
     }
 }
 
@@ -844,7 +851,7 @@ static void test_standalone_wireguard(void) {
     uint8_t priv[32], pub[32], psk[32];
     if (wg_b64_decode(g_cfg.wg_privkey, priv, 32) != 32 || wg_b64_decode(g_cfg.wg_pubkey, pub, 32) != 32) {
         g_err = true;
-        snprintf(g_status, sizeof(g_status), "Collez d'abord votre .conf ProtonVPN / WireGuard via le QR Code !");
+        vvpn_err_format(VF_ERR_VPN_WG_CONF, NULL, g_status, sizeof(g_status));
         return;
     }
     int has_psk = (g_cfg.wg_psk[0] && wg_b64_decode(g_cfg.wg_psk, psk, 32) == 32);
@@ -856,12 +863,12 @@ static void test_standalone_wireguard(void) {
     ep.sin_port = sceNetHtons((uint16_t)g_cfg.pv_port);
     if (sceNetInetPton(SCE_NET_AF_INET, g_cfg.pv_ip, &ep.sin_addr) != 1) {
         g_err = true;
-        snprintf(g_status, sizeof(g_status), "IP Endpoint WireGuard invalide: %s", g_cfg.pv_ip);
+        vvpn_err_format(VF_ERR_INVALID_URL, g_cfg.pv_ip, g_status, sizeof(g_status));
         return;
     }
 
     int s = sceNetSocket("wg_tst", SCE_NET_AF_INET, SCE_NET_SOCK_DGRAM, 0);
-    if (s < 0) { g_err = true; snprintf(g_status, sizeof(g_status), "Erreur socket UDP"); return; }
+    if (s < 0) { g_err = true; vvpn_err_format(VF_ERR_SOCKET_CREATE, NULL, g_status, sizeof(g_status)); return; }
     int tmo = 2500000;
     sceNetSetsockopt(s, SCE_NET_SOL_SOCKET, SCE_NET_SO_RCVTIMEO, &tmo, sizeof(tmo));
     sceNetSetsockopt(s, SCE_NET_SOL_SOCKET, SCE_NET_SO_SNDTIMEO, &tmo, sizeof(tmo));
@@ -890,8 +897,10 @@ static void test_standalone_wireguard(void) {
         snprintf(g_status, sizeof(g_status), "ProtonVPN / WireGuard connecte directement sans PC ni tel (%llu ms) !", (unsigned long long)ms);
     } else {
         g_err = true;
-        snprintf(g_wg_info, sizeof(g_wg_info), "Pas de reponse WireGuard de %s:%d (verifiez .conf / cles)", g_cfg.pv_ip, g_cfg.pv_port);
-        snprintf(g_status, sizeof(g_status), "Handshake WireGuard echoue (recu=%d B). Verifiez PrivateKey/PublicKey/Endpoint.", rr);
+        char det[64];
+        snprintf(det, sizeof(det), "%s:%d", g_cfg.pv_ip, g_cfg.pv_port);
+        vvpn_err_format(VF_ERR_VPN_WG_HANDSHAKE, det, g_wg_info, sizeof(g_wg_info));
+        vvpn_err_format(VF_ERR_VPN_WG_HANDSHAKE, det, g_status, sizeof(g_status));
     }
 }
 
@@ -1121,7 +1130,7 @@ static bool install_plugins_core(void) {
     sceIoMkdir("ur0:tai", 0777);
     if (!copy_file_bin(PLUGIN_SRC, PLUGIN_DST) || !copy_file_bin(SET_PLUGIN_SRC, SET_PLUGIN_DST)) {
         g_err = true;
-        snprintf(g_status, sizeof(g_status), "Erreur copie ur0:tai/ (activez Unsafe Homebrew dans HENkaku).");
+        vvpn_err_format(VF_ERR_SYS_TAI_COPY, "HENkaku Unsafe Homebrew", g_status, sizeof(g_status));
         return false;
     }
     if (file_exists(TAI_CFG) && !file_exists(TAI_BAK)) copy_file_bin(TAI_CFG, TAI_BAK);

@@ -24,6 +24,7 @@
 #define VPN_TS_KEYS_PATH     "ux0:data/VitaVPN/tailscale_keys.ini"
 #define VPN_TS_PEERS_PATH    "ux0:data/VitaVPN/tailscale_peers.ini"
 #define VPN_LOG_PATH         "ux0:data/VitaVPN/last_tunnel.txt"
+#define VPN_ERR_PATH         "ux0:data/VitaVPN/last_error.txt"
 #define MAX_TRACKED_SOCKS    64
 #define MAX_WG_CONNS         4
 #define MAX_TS_PEERS         32
@@ -444,7 +445,13 @@ static int http_connect_handshake(int s, uint32_t dst_ip_be, uint16_t dst_port_b
     return 0;
 }
 
+static void log_err_code(const char *code) {
+    SceUID fd = sceIoOpen(VPN_ERR_PATH, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777);
+    if (fd >= 0) { sceIoWrite(fd, code, (SceSize)slen(code)); sceIoClose(fd); }
+}
+
 static void log_tunnel(const char *proto, uint32_t dst_ip_be, uint16_t dst_port_be) {
+    log_err_code("VF-0000");
     g_tunnel_cnt++;
     if ((g_tunnel_cnt & 7u) != 1u) return;
     uint16_t port = (uint16_t)(((dst_port_be & 0xFFu) << 8) | ((dst_port_be >> 8) & 0xFFu));
@@ -682,16 +689,21 @@ static int wg_tcp_open_channel(int app_sock, uint32_t dst_ip_be, uint16_t dst_po
 }
 
 static int wg_tcp_connect(int app_sock, uint32_t dst_ip_be, uint16_t dst_port_be) {
-    if (wg_ensure_session() < 0) return -1;
-    return wg_tcp_open_channel(app_sock, dst_ip_be, dst_port_be, "WG");
+    if (wg_ensure_session() < 0) { log_err_code("VF-4002"); return -1; }
+    int r = wg_tcp_open_channel(app_sock, dst_ip_be, dst_port_be, "WG");
+    if (r < 0) log_err_code("VF-1004");
+    return r;
 }
 
 static int ts_tcp_connect(int app_sock, uint32_t dst_ip_be, uint16_t dst_port_be, const TsPeer *peer) {
     if (wg_ensure_session_ex(g_ts_node_priv, peer->pub, NULL, g_ts_self_ip,
                              peer->ep1_ip, peer->ep1_port, peer->ep2_ip, peer->ep2_port, 1) < 0) {
+        log_err_code("VF-4006");
         return -1;
     }
-    return wg_tcp_open_channel(app_sock, dst_ip_be, dst_port_be, "TS-WG");
+    int r = wg_tcp_open_channel(app_sock, dst_ip_be, dst_port_be, "TS-WG");
+    if (r < 0) log_err_code("VF-1004");
+    return r;
 }
 
 static void track_tcp_add(int s) {
@@ -773,10 +785,16 @@ static int hook_sceNetConnect(int s, const SceNetSockaddr *addr, unsigned int ad
 
     if (g_cfg.mode == 3) {
         if (!g_ts_has_keys || g_ts_peer_cnt == 0) {
+            uint8_t a = (uint8_t)(dst->sin_addr.s_addr & 0xFFu);
+            uint8_t b = (uint8_t)((dst->sin_addr.s_addr >> 8) & 0xFFu);
+            if (a == 100 && b >= 64 && b <= 127) log_err_code("VF-4008");
             return TAI_CONTINUE(int, g_ref_connect, s, addr, addrlen);
         }
         TsPeer *peer = ts_find_peer(dst->sin_addr.s_addr);
         if (!peer) {
+            uint8_t a = (uint8_t)(dst->sin_addr.s_addr & 0xFFu);
+            uint8_t b = (uint8_t)((dst->sin_addr.s_addr >> 8) & 0xFFu);
+            if (a == 100 && b >= 64 && b <= 127) log_err_code("VF-4008");
             return TAI_CONTINUE(int, g_ref_connect, s, addr, addrlen);
         }
         return ts_tcp_connect(s, dst->sin_addr.s_addr, dst->sin_port, peer);
@@ -805,7 +823,7 @@ static int hook_sceNetConnect(int s, const SceNetSockaddr *addr, unsigned int ad
     int hr = (g_cfg.mode == 0)
         ? socks5_handshake(s, dst->sin_addr.s_addr, dst->sin_port)
         : http_connect_handshake(s, dst->sin_addr.s_addr, dst->sin_port);
-    if (hr < 0) return -1;
+    if (hr < 0) { log_err_code("VF-4007"); return -1; }
 
     log_tunnel(g_cfg.mode == 0 ? "SOCKS5" : "HTTP", dst->sin_addr.s_addr, dst->sin_port);
     return 0;

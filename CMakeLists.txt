@@ -33,12 +33,15 @@ add_executable(${PROJECT_NAME}
   src/player.c
   src/xmb.c
   third_party/cjson/cJSON.c
+  platforms/vitavpn/sdk/src/vitavpn_i18n.c
+  platforms/vitavpn/sdk/src/vitavpn_errors.c
 )
 
 target_include_directories(${PROJECT_NAME} PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src
   ${CMAKE_CURRENT_SOURCE_DIR}/third_party/cjson
   ${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb
+  ${CMAKE_CURRENT_SOURCE_DIR}/platforms/vitavpn/sdk/include
 )
 
 target_link_libraries(${PROJECT_NAME}

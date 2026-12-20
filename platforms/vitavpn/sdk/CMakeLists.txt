@@ -41,6 +41,7 @@ target_include_directories(vitavpn_provider PUBLIC ${VVPN_INC_DIRS})
 
 add_library(vitavpn_i18n STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/src/vitavpn_i18n.c"
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/vitavpn_errors.c"
 )
 target_include_directories(vitavpn_i18n PUBLIC ${VVPN_INC_DIRS})
 
@@ -50,6 +51,7 @@ add_library(vitavpn STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/src/vitavpn_net.c"
   "${CMAKE_CURRENT_SOURCE_DIR}/src/vitavpn_provider.c"
   "${CMAKE_CURRENT_SOURCE_DIR}/src/vitavpn_i18n.c"
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/vitavpn_errors.c"
 )
 target_include_directories(vitavpn PUBLIC ${VVPN_INC_DIRS})
 

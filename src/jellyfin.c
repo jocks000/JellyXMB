@@ -1,6 +1,7 @@
 #include "jellyfin.h"
 #include "assets.h"
 #include "cJSON.h"
+#include "vitavpn/errors.h"
 
 #include <curl/curl.h>
 #include <psp2/net/net.h>
@@ -212,6 +213,17 @@ static void decode_chunked_inplace(MemBuf *mb) {
     src[wpos] = '\0';
 }
 
+static bool read_vpn_last_err(char *out, size_t out_sz) {
+    out[0] = '\0';
+    FILE *f = fopen("ux0:data/VitaVPN/last_error.txt", "r");
+    if (!f) return false;
+    size_t n = fread(out, 1, out_sz - 1, f);
+    fclose(f);
+    out[n] = '\0';
+    while (n > 0 && (out[n - 1] == '\r' || out[n - 1] == '\n' || out[n - 1] == ' ')) out[--n] = '\0';
+    return (out[0] && strcmp(out, "VF-0000") != 0);
+}
+
 static long http_request_scenet(const VitaFinConfig *cfg, const char *method, const char *full_url,
                                 const char *post_body, MemBuf *out, char *err_buf, size_t err_sz) {
     if (strncasecmp(full_url, "http://", 7) != 0) return -2;
@@ -219,7 +231,10 @@ static long http_request_scenet(const VitaFinConfig *cfg, const char *method, co
     const char *slash = strchr(hp, '/');
     const char *req_path = slash ? slash : "/";
     size_t hplen = slash ? (size_t)(slash - hp) : strlen(hp);
-    if (hplen == 0 || hplen >= 128) return -1;
+    if (hplen == 0 || hplen >= 128) {
+        if (err_buf && err_sz > 0) vvpn_err_format(VF_ERR_INVALID_URL, cfg->server_url, err_buf, err_sz);
+        return -1;
+    }
 
     char host[128];
     int port = 80;
@@ -229,7 +244,10 @@ static long http_request_scenet(const VitaFinConfig *cfg, const char *method, co
     }
     if (col) {
         size_t hl = (size_t)(col - hp);
-        if (hl == 0 || hl >= sizeof(host)) return -1;
+        if (hl == 0 || hl >= sizeof(host)) {
+            if (err_buf && err_sz > 0) vvpn_err_format(VF_ERR_INVALID_URL, cfg->server_url, err_buf, err_sz);
+            return -1;
+        }
         memcpy(host, hp, hl);
         host[hl] = '\0';
         port = atoi(col + 1);
@@ -241,19 +259,19 @@ static long http_request_scenet(const VitaFinConfig *cfg, const char *method, co
 
     int net_state = 0;
     if (sceNetCtlInetGetState(&net_state) >= 0 && net_state != SCE_NETCTL_STATE_CONNECTED) {
-        if (err_buf && err_sz > 0) snprintf(err_buf, err_sz, "Wi-Fi not connected");
+        if (err_buf && err_sz > 0) vvpn_err_format(VF_ERR_WIFI_DISCONNECTED, NULL, err_buf, err_sz);
         return -1;
     }
 
     SceNetInAddr ip;
     if (scenet_resolve_v4(host, &ip) < 0) {
-        if (err_buf && err_sz > 0) snprintf(err_buf, err_sz, "DNS failed: %s", host);
+        if (err_buf && err_sz > 0) vvpn_err_format(VF_ERR_DNS_FAILED, host, err_buf, err_sz);
         return -1;
     }
 
     int sock = sceNetSocket("vf_http", SCE_NET_AF_INET, SCE_NET_SOCK_STREAM, 0);
     if (sock < 0) {
-        if (err_buf && err_sz > 0) snprintf(err_buf, err_sz, "Socket error");
+        if (err_buf && err_sz > 0) vvpn_err_format(VF_ERR_SOCKET_CREATE, NULL, err_buf, err_sz);
         return -1;
     }
 
@@ -268,9 +286,24 @@ static long http_request_scenet(const VitaFinConfig *cfg, const char *method, co
     sa.sin_port = sceNetHtons((uint16_t)port);
     sa.sin_addr = ip;
 
-    if (sceNetConnect(sock, (const SceNetSockaddr *)&sa, sizeof(sa)) < 0) {
+    int cr = sceNetConnect(sock, (const SceNetSockaddr *)&sa, sizeof(sa));
+    if (cr < 0) {
         sceNetSocketClose(sock);
-        if (err_buf && err_sz > 0) snprintf(err_buf, err_sz, "Connect failed: %s:%d", host, port);
+        if (err_buf && err_sz > 0) {
+            char vpn_err[24], det[160];
+            if (read_vpn_last_err(vpn_err, sizeof(vpn_err))) {
+                VvpnErr ve = VF_ERR_TCP_CONNECT;
+                if (strcmp(vpn_err, "VF-4002") == 0) ve = VF_ERR_VPN_WG_HANDSHAKE;
+                else if (strcmp(vpn_err, "VF-4006") == 0) ve = VF_ERR_VPN_TS_PEER_UDP;
+                else if (strcmp(vpn_err, "VF-4007") == 0) ve = VF_ERR_VPN_PROXY_HS;
+                else if (strcmp(vpn_err, "VF-4008") == 0) ve = VF_ERR_VPN_TS_NO_PEER;
+                snprintf(det, sizeof(det), "%s:%d", host, port);
+                vvpn_err_format(ve, det, err_buf, err_sz);
+            } else {
+                snprintf(det, sizeof(det), "%s:%d 0x%08X", host, port, (unsigned int)cr);
+                vvpn_err_format(VF_ERR_TCP_CONNECT, det, err_buf, err_sz);
+            }
+        }
         return -1;
     }
 
@@ -301,7 +334,7 @@ static long http_request_scenet(const VitaFinConfig *cfg, const char *method, co
     }
     if (!ok_send) {
         sceNetSocketClose(sock);
-        if (err_buf && err_sz > 0) snprintf(err_buf, err_sz, "Send failed");
+        if (err_buf && err_sz > 0) vvpn_err_format(VF_ERR_HTTP_SEND, host, err_buf, err_sz);
         return -1;
     }
 
@@ -335,7 +368,7 @@ static long http_request_scenet(const VitaFinConfig *cfg, const char *method, co
 
     if (hdr_end < 0 || !raw.data) {
         free(raw.data);
-        if (err_buf && err_sz > 0) snprintf(err_buf, err_sz, "Empty HTTP response");
+        if (err_buf && err_sz > 0) vvpn_err_format(VF_ERR_HTTP_EMPTY, host, err_buf, err_sz);
         return -1;
     }
 
@@ -355,6 +388,7 @@ static long http_request_scenet(const VitaFinConfig *cfg, const char *method, co
 
 static long http_request(const VitaFinConfig *cfg, const char *path, const char *post_body, MemBuf *out, char *err_buf, size_t err_sz) {
     memset(out, 0, sizeof(*out));
+    vvpn_i18n_set_lang(vvpn_i18n_from_code(cfg->language));
     char url[512];
     build_clean_url(cfg->server_url, path, url, sizeof(url));
 
@@ -404,7 +438,7 @@ static long http_request(const VitaFinConfig *cfg, const char *path, const char 
     if (res == CURLE_OK) {
         curl_easy_getinfo(g_curl, CURLINFO_RESPONSE_CODE, &http_code);
     } else if (err_buf && err_sz > 0) {
-        snprintf(err_buf, err_sz, "%s", curl_easy_strerror(res));
+        vvpn_err_format(VF_ERR_TLS_TRANSPORT, curl_easy_strerror(res), err_buf, err_sz);
     }
 
     curl_slist_free_all(headers);
@@ -413,10 +447,15 @@ static long http_request(const VitaFinConfig *cfg, const char *path, const char 
 
 bool jellyfin_ping(const VitaFinConfig *cfg, JellyfinStatus *status) {
     memset(status, 0, sizeof(*status));
+    vvpn_i18n_set_lang(vvpn_i18n_from_code(cfg->language));
     MemBuf mb;
     long code = http_request(cfg, "/System/Info/Public", NULL, &mb, status->last_error, sizeof(status->last_error));
     if (code != 200 || !mb.data) {
-        if (!status->last_error[0]) snprintf(status->last_error, sizeof(status->last_error), "HTTP %ld", code);
+        if (!status->last_error[0]) {
+            char hbuf[24];
+            snprintf(hbuf, sizeof(hbuf), "HTTP %ld", code);
+            vvpn_err_format(VF_ERR_JF_HTTP, hbuf, status->last_error, sizeof(status->last_error));
+        }
         free(mb.data);
         return false;
     }
@@ -424,7 +463,7 @@ bool jellyfin_ping(const VitaFinConfig *cfg, JellyfinStatus *status) {
     cJSON *root = cJSON_Parse((const char *)mb.data);
     free(mb.data);
     if (!root) {
-        snprintf(status->last_error, sizeof(status->last_error), "Invalid JSON");
+        vvpn_err_format(VF_ERR_JF_JSON, NULL, status->last_error, sizeof(status->last_error));
         return false;
     }
 
@@ -450,14 +489,21 @@ bool jellyfin_authenticate(VitaFinConfig *cfg, JellyfinStatus *status) {
     free(body_str);
 
     if (code != 200 || !mb.data) {
-        if (!status->last_error[0]) snprintf(status->last_error, sizeof(status->last_error), "HTTP %ld", code);
+        if (!status->last_error[0]) {
+            char hbuf[24];
+            snprintf(hbuf, sizeof(hbuf), "HTTP %ld", code);
+            vvpn_err_format(VF_ERR_JF_AUTH_REJECTED, hbuf, status->last_error, sizeof(status->last_error));
+        }
         free(mb.data);
         return false;
     }
 
     cJSON *root = cJSON_Parse((const char *)mb.data);
     free(mb.data);
-    if (!root) return false;
+    if (!root) {
+        vvpn_err_format(VF_ERR_JF_JSON, NULL, status->last_error, sizeof(status->last_error));
+        return false;
+    }
 
     const cJSON *tok  = cJSON_GetObjectItemCaseSensitive(root, "AccessToken");
     const cJSON *user = cJSON_GetObjectItemCaseSensitive(root, "User");
@@ -469,6 +515,8 @@ bool jellyfin_authenticate(VitaFinConfig *cfg, JellyfinStatus *status) {
         snprintf(cfg->user_id,      sizeof(cfg->user_id),      "%s", uid->valuestring);
         config_save(cfg);
         ok = true;
+    } else {
+        vvpn_err_format(VF_ERR_JF_NO_TOKEN, NULL, status->last_error, sizeof(status->last_error));
     }
     cJSON_Delete(root);
     return ok;

@@ -65,7 +65,7 @@ int main(void) {
 
     VvpnConfig cfg;
     vvpn_config_defaults(&cfg);
-    snprintf(cfg.server_ip, sizeof(cfg.server_ip), "%s", parsed.endpoint_host);
+    snprintf(cfg.server_ip, sizeof(cfg.server_ip), "%.47s", parsed.endpoint_host);
     cfg.server_port = parsed.endpoint_port;
     snprintf(cfg.wg_address, sizeof(cfg.wg_address), "%s", parsed.address);
     snprintf(cfg.wg_privkey, sizeof(cfg.wg_privkey), "%s", parsed.privkey_b64);
