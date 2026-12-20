@@ -475,11 +475,15 @@ static void strip_cidr(const char *in, char *out, size_t sz) {
     if (sl) *sl = '\0';
 }
 
-static int parse_and_save_map_response(const char *raw, int raw_len, const uint8_t mach_priv[32], const uint8_t node_priv[32]) {
+static int parse_and_save_map_response(char *raw, int raw_len, const uint8_t mach_priv[32], const uint8_t node_priv[32]) {
     if (!raw || raw_len < 10) return -1;
     const char *jtxt = raw;
-    if (raw_len > 4 && raw[0] != '{' && raw[4] == '{') jtxt = raw + 4;
-    else {
+    if (raw_len > 4 && raw[0] != '{' && raw[4] == '{') {
+        uint32_t flen = ((uint32_t)(uint8_t)raw[0]) | ((uint32_t)(uint8_t)raw[1] << 8) |
+                        ((uint32_t)(uint8_t)raw[2] << 16) | ((uint32_t)(uint8_t)raw[3] << 24);
+        if ((int)(4 + flen) <= raw_len) raw[4 + flen] = '\0';
+        jtxt = raw + 4;
+    } else {
         const char *brace = strchr(raw, '{');
         if (brace) jtxt = brace;
     }
@@ -769,16 +773,16 @@ static int ts_auth_thread(SceSize args, void *argp) {
         else snprintf(ep_json, sizeof(ep_json), "[\"%s:41641\"]", g_vita_ip);
 
         snprintf(jreq, sizeof(jreq),
-            "{\"Version\":109,\"NodeKey\":\"nodekey:%s\",\"Stream\":false,\"OmitPeers\":false,\"Compress\":\"\",\"ReadOnly\":false,\"Endpoints\":%s,\"Hostinfo\":{\"Hostname\":\"psvita\",\"OS\":\"psvita\",\"OSVersion\":\"3.65\",\"NetInfo\":{\"PreferredDERP\":18}}}",
+            "{\"Version\":109,\"NodeKey\":\"nodekey:%s\",\"Stream\":true,\"KeepAlive\":true,\"OmitPeers\":false,\"Compress\":\"\",\"ReadOnly\":false,\"Endpoints\":%s,\"Hostinfo\":{\"Hostname\":\"psvita\",\"OS\":\"psvita\",\"OSVersion\":\"3.65\",\"NetInfo\":{\"PreferredDERP\":18,\"UDP\":true}}}",
             node_hex, ep_json);
 
-        rl = ts_h2_post_json(nc, "unused", "/machine/map", jreq, resp_buf, 131072, &hst);
+        rl = ts_h2_post_map_stream(nc, "unused", "/machine/map", jreq, resp_buf, 131072, &hst);
         int pcnt = (rl > 0 && hst == 200) ? parse_and_save_map_response(resp_buf, rl, mach_priv, node_priv) : -1;
         if (pcnt > 0 && g_ts_peers[0].derp > 0 && g_ts_peers[0].derp != 18) {
             snprintf(jreq, sizeof(jreq),
-                "{\"Version\":109,\"NodeKey\":\"nodekey:%s\",\"Stream\":false,\"OmitPeers\":true,\"Compress\":\"\",\"ReadOnly\":false,\"Endpoints\":%s,\"Hostinfo\":{\"Hostname\":\"psvita\",\"OS\":\"psvita\",\"OSVersion\":\"3.65\",\"NetInfo\":{\"PreferredDERP\":%d}}}",
+                "{\"Version\":109,\"NodeKey\":\"nodekey:%s\",\"Stream\":true,\"KeepAlive\":true,\"OmitPeers\":true,\"Compress\":\"\",\"ReadOnly\":false,\"Endpoints\":%s,\"Hostinfo\":{\"Hostname\":\"psvita\",\"OS\":\"psvita\",\"OSVersion\":\"3.65\",\"NetInfo\":{\"PreferredDERP\":%d,\"UDP\":true}}}",
                 node_hex, ep_json, g_ts_peers[0].derp);
-            ts_h2_post_json(nc, "unused", "/machine/map", jreq, resp_buf, 16384, &hst);
+            ts_h2_post_map_stream(nc, "unused", "/machine/map", jreq, resp_buf, 16384, &hst);
         }
         if (pcnt >= 0) {
             g_ts_state = 3;

@@ -288,8 +288,9 @@ int ts_h2_init(TsNoiseConn *c) {
     return 0;
 }
 
-int ts_h2_post_json(TsNoiseConn *c, const char *authority, const char *path,
-                    const char *json_body, char *resp_buf, size_t resp_cap, int *out_http_status) {
+static int ts_h2_post_internal(TsNoiseConn *c, const char *authority, const char *path,
+                               const char *json_body, char *resp_buf, size_t resp_cap,
+                               int *out_http_status, int stop_first_lenprefixed) {
     uint32_t sid = c->next_stream_id;
     c->next_stream_id += 2;
 
@@ -300,7 +301,7 @@ int ts_h2_post_json(TsNoiseConn *c, const char *authority, const char *path,
     hl += hpack_lit(hblk + hl, 0x04, NULL, path);
     hl += hpack_lit(hblk + hl, 0x01, NULL, authority);
     hl += hpack_lit(hblk + hl, 0x00, "content-type", "application/json");
-    hl += hpack_lit(hblk + hl, 0x00, "user-agent", "VitaVPN/1.1");
+    hl += hpack_lit(hblk + hl, 0x00, "user-agent", "VitaVPN/1.3");
 
     size_t blen = tslen(json_body);
     if (h2_send_frame(c, 1, 0x04, sid, hblk, hl) < 0) return -1;
@@ -352,6 +353,10 @@ int ts_h2_post_json(TsNoiseConn *c, const char *authority, const char *path,
                 h2_send_frame(c, 8, 0, 0, wu, 4);
                 h2_send_frame(c, 8, 0, sid, wu, 4);
             }
+            if (stop_first_lenprefixed && resp_buf && resp_len >= 4) {
+                uint32_t want = 4u + ld32_le((const uint8_t *)resp_buf);
+                if (want > 4u && want < 262144u && resp_len >= (size_t)want) break;
+            }
             if (fflags & 0x01) break;
             continue;
         }
@@ -391,6 +396,16 @@ int ts_h2_post_json(TsNoiseConn *c, const char *authority, const char *path,
         }
     }
     return (int)resp_len;
+}
+
+int ts_h2_post_json(TsNoiseConn *c, const char *authority, const char *path,
+                    const char *json_body, char *resp_buf, size_t resp_cap, int *out_http_status) {
+    return ts_h2_post_internal(c, authority, path, json_body, resp_buf, resp_cap, out_http_status, 0);
+}
+
+int ts_h2_post_map_stream(TsNoiseConn *c, const char *authority, const char *path,
+                          const char *json_body, char *resp_buf, size_t resp_cap, int *out_http_status) {
+    return ts_h2_post_internal(c, authority, path, json_body, resp_buf, resp_cap, out_http_status, 1);
 }
 
 static uint32_t srotl(uint32_t x, int n) { return (x << n) | (x >> (32 - n)); }

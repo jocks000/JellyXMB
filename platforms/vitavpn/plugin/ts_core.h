@@ -43,6 +43,8 @@ int  ts_noise_read_exact(TsNoiseConn *c, uint8_t *out, size_t len);
 int  ts_h2_init(TsNoiseConn *c);
 int  ts_h2_post_json(TsNoiseConn *c, const char *authority, const char *path,
                      const char *json_body, char *resp_buf, size_t resp_cap, int *out_http_status);
+int  ts_h2_post_map_stream(TsNoiseConn *c, const char *authority, const char *path,
+                           const char *json_body, char *resp_buf, size_t resp_cap, int *out_http_status);
 
 void ts_nacl_box(uint8_t *ct, const uint8_t *pt, size_t pt_len, const uint8_t nonce24[24],
                  const uint8_t peer_pub[32], const uint8_t my_priv[32]);
