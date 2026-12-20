@@ -4,6 +4,7 @@
 #include "vitavpn/errors.h"
 
 #include <curl/curl.h>
+#include <psp2/kernel/threadmgr.h>
 #include <psp2/net/net.h>
 #include <psp2/net/netctl.h>
 #include <psp2/sysmodule.h>
@@ -15,9 +16,10 @@
 #define NET_MEMORY_SIZE (1 * 1024 * 1024)
 #define MAX_HTTP_BUF    (2 * 1024 * 1024)
 
-static void *g_net_mem   = NULL;
-static CURL *g_curl      = NULL;
-static bool  g_net_ready = false;
+static void   *g_net_mem   = NULL;
+static CURL   *g_curl      = NULL;
+static SceUID  g_net_mtx   = -1;
+static bool    g_net_ready = false;
 
 typedef struct {
     uint8_t *data;
@@ -60,12 +62,17 @@ bool jellyfin_net_init(void) {
 
     curl_global_init(CURL_GLOBAL_DEFAULT);
     g_curl = curl_easy_init();
+    g_net_mtx = sceKernelCreateMutex("vf_net_mtx", 0, 0, NULL);
     g_net_ready = true;
     return true;
 }
 
 void jellyfin_net_shutdown(void) {
     if (!g_net_ready) return;
+    if (g_net_mtx >= 0) {
+        sceKernelDeleteMutex(g_net_mtx);
+        g_net_mtx = -1;
+    }
     if (g_curl) {
         curl_easy_cleanup(g_curl);
         g_curl = NULL;
@@ -392,19 +399,26 @@ static long http_request_scenet(const VitaFinConfig *cfg, const char *method, co
 
 static long http_request(const VitaFinConfig *cfg, const char *path, const char *post_body, MemBuf *out, char *err_buf, size_t err_sz) {
     memset(out, 0, sizeof(*out));
+    if (g_net_mtx >= 0) sceKernelLockMutex(g_net_mtx, 1, NULL);
     vvpn_i18n_set_lang(vvpn_i18n_from_code(cfg->language));
     char url[512];
     build_clean_url(cfg->server_url, path, url, sizeof(url));
 
     if (strncasecmp(url, "http://", 7) == 0) {
         long sc = http_request_scenet(cfg, post_body ? "POST" : "GET", url, post_body, out, err_buf, err_sz);
-        if (sc != 301 && sc != 302 && sc != 307 && sc != 308) return sc;
+        if (sc != 301 && sc != 302 && sc != 307 && sc != 308) {
+            if (g_net_mtx >= 0) sceKernelUnlockMutex(g_net_mtx, 1);
+            return sc;
+        }
         free(out->data);
         memset(out, 0, sizeof(*out));
     }
 
     if (!g_curl) g_curl = curl_easy_init();
-    if (!g_curl) return -1;
+    if (!g_curl) {
+        if (g_net_mtx >= 0) sceKernelUnlockMutex(g_net_mtx, 1);
+        return -1;
+    }
 
     curl_easy_reset(g_curl);
 
@@ -446,6 +460,7 @@ static long http_request(const VitaFinConfig *cfg, const char *path, const char 
     }
 
     curl_slist_free_all(headers);
+    if (g_net_mtx >= 0) sceKernelUnlockMutex(g_net_mtx, 1);
     return (res == CURLE_OK) ? http_code : -1;
 }
 
@@ -714,18 +729,19 @@ int jellyfin_get_resume(const VitaFinConfig *cfg, JellyfinItem *items, int max_i
     return n;
 }
 
-vita2d_texture *jellyfin_fetch_poster(const VitaFinConfig *cfg, const JellyfinItem *item, int max_w, int max_h) {
-    if (!item || !item->has_primary_image || !item->image_item_id[0]) return NULL;
+uint8_t *jellyfin_fetch_poster_raw(const VitaFinConfig *cfg, const char *image_item_id, const char *image_tag, int max_w, int max_h, size_t *out_size) {
+    if (out_size) *out_size = 0;
+    if (!cfg || !image_item_id || !image_item_id[0]) return NULL;
 
     char path[256];
-    if (item->primary_image_tag[0]) {
+    if (image_tag && image_tag[0]) {
         snprintf(path, sizeof(path),
-            "/Items/%s/Images/Primary?tag=%s&maxWidth=%d&maxHeight=%d&format=Png",
-            item->image_item_id, item->primary_image_tag, max_w, max_h);
+            "/Items/%s/Images/Primary?tag=%s&maxWidth=%d&maxHeight=%d&format=Jpg&quality=82",
+            image_item_id, image_tag, max_w, max_h);
     } else {
         snprintf(path, sizeof(path),
-            "/Items/%s/Images/Primary?maxWidth=%d&maxHeight=%d&format=Png",
-            item->image_item_id, max_w, max_h);
+            "/Items/%s/Images/Primary?maxWidth=%d&maxHeight=%d&format=Jpg&quality=82",
+            image_item_id, max_w, max_h);
     }
 
     MemBuf mb;
@@ -733,10 +749,82 @@ vita2d_texture *jellyfin_fetch_poster(const VitaFinConfig *cfg, const JellyfinIt
         free(mb.data);
         return NULL;
     }
+    if (out_size) *out_size = mb.size;
+    return mb.data;
+}
 
-    vita2d_texture *tex = assets_load_image_mem(mb.data, mb.size);
-    free(mb.data);
+vita2d_texture *jellyfin_fetch_poster(const VitaFinConfig *cfg, const JellyfinItem *item, int max_w, int max_h) {
+    if (!item || !item->has_primary_image || !item->image_item_id[0]) return NULL;
+    size_t sz = 0;
+    uint8_t *raw = jellyfin_fetch_poster_raw(cfg, item->image_item_id, item->primary_image_tag, max_w, max_h, &sz);
+    if (!raw) return NULL;
+    vita2d_texture *tex = assets_load_image_mem(raw, sz);
+    free(raw);
     return tex;
+}
+
+bool jellyfin_dashboard_scan_libraries(const VitaFinConfig *cfg) {
+    if (!cfg || !cfg->access_token[0]) return false;
+    MemBuf mb;
+    long code = http_request(cfg, "/Library/Refresh", "", &mb, NULL, 0);
+    free(mb.data);
+    return (code >= 200 && code < 300);
+}
+
+int jellyfin_dashboard_get_sessions(const VitaFinConfig *cfg, char *summary, size_t sum_sz) {
+    if (summary && sum_sz > 0) summary[0] = '\0';
+    if (!cfg || !cfg->access_token[0]) return 0;
+    MemBuf mb;
+    if (http_request(cfg, "/Sessions?ActiveWithinSeconds=300", NULL, &mb, NULL, 0) != 200 || !mb.data) {
+        free(mb.data);
+        return 0;
+    }
+    cJSON *root = cJSON_Parse((const char *)mb.data);
+    free(mb.data);
+    if (!cJSON_IsArray(root)) { cJSON_Delete(root); return 0; }
+    int total = cJSON_GetArraySize(root);
+    int playing = 0;
+    char playing_names[160] = "";
+    for (int i = 0; i < total; i++) {
+        cJSON *s = cJSON_GetArrayItem(root, i);
+        cJSON *np = cJSON_GetObjectItemCaseSensitive(s, "NowPlayingItem");
+        if (np) {
+            playing++;
+            cJSON *nm = cJSON_GetObjectItemCaseSensitive(np, "Name");
+            if (cJSON_IsString(nm) && nm->valuestring[0]) {
+                if (playing_names[0] && strlen(playing_names) + 4 < sizeof(playing_names)) strcat(playing_names, ", ");
+                size_t rem = sizeof(playing_names) - 1 - strlen(playing_names);
+                if (rem > 2) strncat(playing_names, nm->valuestring, rem);
+            }
+        }
+    }
+    if (summary && sum_sz > 0) {
+        if (playing > 0) snprintf(summary, sum_sz, "%d active | %d playing: %.120s", total, playing, playing_names);
+        else snprintf(summary, sum_sz, "%d active session(s) | 0 playing", total);
+    }
+    cJSON_Delete(root);
+    return total;
+}
+
+bool jellyfin_dashboard_get_system_info(const VitaFinConfig *cfg, char *os_out, size_t os_sz, char *arch_out, size_t arch_sz) {
+    if (os_out && os_sz > 0) os_out[0] = '\0';
+    if (arch_out && arch_sz > 0) arch_out[0] = '\0';
+    if (!cfg || !cfg->access_token[0]) return false;
+    MemBuf mb;
+    if (http_request(cfg, "/System/Info", NULL, &mb, NULL, 0) != 200 || !mb.data) {
+        free(mb.data);
+        return false;
+    }
+    cJSON *root = cJSON_Parse((const char *)mb.data);
+    free(mb.data);
+    if (!root) return false;
+    cJSON *os = cJSON_GetObjectItemCaseSensitive(root, "OperatingSystemDisplayName");
+    if (!cJSON_IsString(os)) os = cJSON_GetObjectItemCaseSensitive(root, "OperatingSystem");
+    cJSON *ar = cJSON_GetObjectItemCaseSensitive(root, "SystemArchitecture");
+    if (cJSON_IsString(os) && os_out) snprintf(os_out, os_sz, "%s", os->valuestring);
+    if (cJSON_IsString(ar) && arch_out) snprintf(arch_out, arch_sz, "%s", ar->valuestring);
+    cJSON_Delete(root);
+    return true;
 }
 
 bool jellyfin_can_direct_play(const JellyfinItem *item) {

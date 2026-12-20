@@ -4,10 +4,14 @@
 #include "assets.h"
 #include "config.h"
 #include "jellyfin.h"
+#include <psp2/types.h>
 #include <stdbool.h>
+
+#define XMB_POSTER_CACHE_SLOTS 10
 
 typedef enum {
     XMB_CAT_SERVER = 0,
+    XMB_CAT_DASHBOARD,
     XMB_CAT_RESUME,
     XMB_CAT_MOVIES,
     XMB_CAT_TVSHOWS,
@@ -15,6 +19,12 @@ typedef enum {
     XMB_CAT_SETTINGS,
     XMB_CAT_COUNT
 } XmbCategoryId;
+
+typedef struct {
+    char            item_id[40];
+    vita2d_texture *tex;
+    uint32_t        last_used;
+} XmbPosterSlot;
 
 typedef struct {
     VitaFinConfig   *cfg;
@@ -33,9 +43,31 @@ typedef struct {
     float            cat_scroll_x;
     float            item_scroll_y;
 
-    char             cached_poster_id[40];
-    vita2d_texture  *cached_poster;
-    int              poster_debounce;
+    XmbPosterSlot    poster_cache[XMB_POSTER_CACHE_SLOTS];
+    uint32_t         poster_tick;
+    char             active_poster_id[40];
+    vita2d_texture  *active_poster;
+    float            poster_alpha;
+
+    SceUID           poster_thid;
+    SceUID           poster_mtx;
+    volatile int     poster_stop;
+    volatile int     poster_paused;
+    volatile uint32_t req_gen;
+    char             req_item_id[40];
+    char             req_img_id[40];
+    char             req_img_tag[40];
+    volatile uint32_t ready_gen;
+    char             ready_item_id[40];
+    unsigned char   *ready_rgba;
+    int              ready_w;
+    int              ready_h;
+
+    char             dash_os[48];
+    char             dash_arch[24];
+    char             dash_sessions[160];
+    char             dash_vpn[144];
+    int              dash_session_cnt;
 
     char             clock_str[32];
     int              battery_pct;

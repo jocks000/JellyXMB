@@ -34,29 +34,43 @@ static const char *kIconPaths[ICON_COUNT] = {
     [ICON_PLAYER_PAUSE]      = "app0:/assets/icons/player/pause_focus.png",
 };
 
-vita2d_texture *assets_load_image_mem(const void *data, size_t size) {
-    if (!data || size < 16) return NULL;
+unsigned char *assets_decode_image_rgba(const void *data, size_t size, int *out_w, int *out_h) {
+    if (!data || size < 16 || !out_w || !out_h) return NULL;
     int w = 0, h = 0, ch = 0;
     unsigned char *rgba = stbi_load_from_memory((const stbi_uc *)data, (int)size, &w, &h, &ch, 4);
     if (!rgba || w <= 0 || h <= 0) {
         if (rgba) stbi_image_free(rgba);
         return NULL;
     }
+    *out_w = w;
+    *out_h = h;
+    return rgba;
+}
 
+void assets_free_rgba(unsigned char *rgba) {
+    if (rgba) stbi_image_free(rgba);
+}
+
+vita2d_texture *assets_texture_from_rgba(const unsigned char *rgba, int w, int h) {
+    if (!rgba || w <= 0 || h <= 0) return NULL;
     vita2d_texture *tex = vita2d_create_empty_texture((unsigned int)w, (unsigned int)h);
-    if (!tex) {
-        stbi_image_free(rgba);
-        return NULL;
-    }
-
+    if (!tex) return NULL;
     unsigned char *dst = (unsigned char *)vita2d_texture_get_datap(tex);
     unsigned int stride = vita2d_texture_get_stride(tex);
     unsigned int row_bytes = (unsigned int)w * 4;
     for (int y = 0; y < h; y++) {
         memcpy(dst + (size_t)y * stride, rgba + (size_t)y * row_bytes, row_bytes);
     }
-    stbi_image_free(rgba);
     vita2d_texture_set_filters(tex, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
+    return tex;
+}
+
+vita2d_texture *assets_load_image_mem(const void *data, size_t size) {
+    int w = 0, h = 0;
+    unsigned char *rgba = assets_decode_image_rgba(data, size, &w, &h);
+    if (!rgba) return NULL;
+    vita2d_texture *tex = assets_texture_from_rgba(rgba, w, h);
+    assets_free_rgba(rgba);
     return tex;
 }
 

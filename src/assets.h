@@ -40,5 +40,8 @@ bool assets_load(VitaFinAssets *assets);
 void assets_unload(VitaFinAssets *assets);
 vita2d_texture *assets_load_image_file(const char *path);
 vita2d_texture *assets_load_image_mem(const void *data, size_t size);
+unsigned char  *assets_decode_image_rgba(const void *data, size_t size, int *out_w, int *out_h);
+void            assets_free_rgba(unsigned char *rgba);
+vita2d_texture *assets_texture_from_rgba(const unsigned char *rgba, int w, int h);
 
 #endif

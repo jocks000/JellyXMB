@@ -65,6 +65,10 @@ int  jellyfin_get_items(const VitaFinConfig *cfg, const char *parent_id, Jellyfi
 int  jellyfin_get_resume(const VitaFinConfig *cfg, JellyfinItem *items, int max_items);
 
 vita2d_texture *jellyfin_fetch_poster(const VitaFinConfig *cfg, const JellyfinItem *item, int max_w, int max_h);
+uint8_t        *jellyfin_fetch_poster_raw(const VitaFinConfig *cfg, const char *image_item_id, const char *image_tag, int max_w, int max_h, size_t *out_size);
+bool            jellyfin_dashboard_scan_libraries(const VitaFinConfig *cfg);
+int             jellyfin_dashboard_get_sessions(const VitaFinConfig *cfg, char *summary, size_t sum_sz);
+bool            jellyfin_dashboard_get_system_info(const VitaFinConfig *cfg, char *os_out, size_t os_sz, char *arch_out, size_t arch_sz);
 
 bool jellyfin_can_direct_play(const JellyfinItem *item);
 void jellyfin_resolve_hls(const VitaFinConfig *cfg, const JellyfinItem *item, char *out_session_id, size_t sess_sz, char *out_ms_id, size_t ms_sz, char *out_url, size_t out_sz);
